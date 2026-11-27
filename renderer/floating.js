@@ -117,20 +117,26 @@ async function updateSetting(setting, value) {
 }
 
 function showControls() {
+  overlayElement.setAttribute('data-controls-visible', 'true');
   controlsElement.hidden = false;
+  controlsElement.inert = false;
   controlsElement.setAttribute('aria-hidden', 'false');
   for (const handle of resizeHandles) {
     handle.hidden = false;
+    handle.inert = false;
     handle.setAttribute('aria-hidden', 'false');
   }
 }
 
 function hideControls() {
   if (controlsElement.contains(document.activeElement)) document.activeElement.blur();
+  overlayElement.setAttribute('data-controls-visible', 'false');
   controlsElement.hidden = true;
+  controlsElement.inert = true;
   controlsElement.setAttribute('aria-hidden', 'true');
   for (const handle of resizeHandles) {
     handle.hidden = true;
+    handle.inert = true;
     handle.setAttribute('aria-hidden', 'true');
   }
 }
@@ -164,8 +170,8 @@ async function beginImageMove(event) {
     bounds: undefined
   };
   moveGesture = gesture;
-  imageElement.setPointerCapture(event.pointerId);
   try {
+    imageElement.setPointerCapture(event.pointerId);
     gesture.bounds = await window.floatView.getOverlayBounds();
     if (moveGesture === gesture) queueImageMove(gesture);
   } catch (error) {

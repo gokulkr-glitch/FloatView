@@ -16,6 +16,12 @@ html, body {
 
 body { color: #eef0f7; }
 [hidden] { display: none !important; }
+.overlay:not([data-controls-visible="true"]) .overlay-controls,
+.overlay:not([data-controls-visible="true"]) .resize-handle {
+  display: none !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
 
 .overlay {
   position: relative;
@@ -73,6 +79,8 @@ body { color: #eef0f7; }
   display: grid;
   gap: 5px;
   max-width: min(520px, calc(100vw - 16px));
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   padding: 7px;
   border: 1px solid rgba(193, 202, 238, 0.16);
   border-radius: 10px;

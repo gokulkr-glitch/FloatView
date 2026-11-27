@@ -65,7 +65,14 @@ class MockElement {
 
 test('floating controls preserve proportions and keep overlay interactions independent', async () => {
   const rendererPath = path.join(__dirname, '..', 'renderer', 'floating.js');
+  const overlayMarkup = await fs.readFile(path.join(__dirname, '..', 'renderer', 'floating.html'), 'utf8');
+  const overlayStyles = await fs.readFile(path.join(__dirname, '..', 'renderer', 'floating.css'), 'utf8');
   const rendererSource = await fs.readFile(rendererPath, 'utf8');
+  assert.match(overlayMarkup, /<main class="overlay" data-controls-visible="false">/);
+  assert.match(overlayMarkup, /<section class="overlay-controls"[^>]*\shidden>/);
+  assert.equal((overlayMarkup.match(/class="resize-handle[^"]*"[^>]*\shidden>/g) || []).length, 4);
+  assert.match(overlayStyles, /\.overlay:not\(\[data-controls-visible="true"\]\) \.overlay-controls,[\s\S]*display: none !important;/);
+  assert.match(overlayStyles, /pointer-events: none !important;/);
   const elements = new Map();
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -101,6 +108,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
   let bounds = { x: 0, y: 0, width: 640, height: 480 };
   let clickThroughChanged;
   let resizeObserver;
+  const overlayRoot = document.querySelector('.overlay');
   const imageStage = document.querySelector('#image-stage');
   const controlsElement = document.querySelector('.overlay-controls');
   const hideControlsButton = document.querySelector('#hide-controls-button');
@@ -177,6 +185,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
 
   await image.dispatch('pointerdown', { pointerId: 20, screenX: 20, screenY: 30 });
   assert.equal(controlsElement.hidden, false, 'clicking the image shows controls');
+  assert.equal(overlayRoot.attributes.get('data-controls-visible'), 'true');
   assert.ok(resizeHandles.every((handle) => !handle.hidden), 'resize handles appear with the controls');
   await image.dispatch('pointerup', { pointerId: 20 });
 
@@ -184,6 +193,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
   const unchangedBounds = { ...bounds };
   await hideControlsButton.dispatch('click');
   assert.equal(controlsElement.hidden, true, 'Hide Controls removes the control panel');
+  assert.equal(overlayRoot.attributes.get('data-controls-visible'), 'false');
   assert.ok(resizeHandles.every((handle) => handle.hidden), 'Hide Controls removes every resize handle');
   assert.deepEqual(state, unchangedSettings, 'hiding controls preserves overlay settings');
   assert.deepEqual(bounds, unchangedBounds, 'hiding controls preserves overlay bounds');
@@ -262,6 +272,17 @@ test('floating controls preserve proportions and keep overlay interactions indep
     height: beforeTopLeftResize.height - 15
   });
 
+  const editedSettings = { ...state };
+  const editedBounds = { ...bounds };
+  await hideControlsButton.dispatch('click');
+  assert.equal(controlsElement.hidden, true);
+  assert.ok(resizeHandles.every((handle) => handle.hidden));
+  assert.deepEqual(state, editedSettings, 'hiding controls preserves edited opacity, rotation, and stretch settings');
+  assert.deepEqual(bounds, editedBounds, 'hiding controls preserves edited dimensions and position');
+  await image.dispatch('pointerdown', { pointerId: 26, screenX: 20, screenY: 30 });
+  await image.dispatch('pointerup', { pointerId: 26 });
+  assert.equal(controlsElement.hidden, false, 'the image remains clickable after hiding its controls');
+
   await document.querySelector('#reset-rotation-button').dispatch('click');
   await document.querySelector('#reset-opacity-button').dispatch('click');
   assert.equal(state.rotation, 0);
@@ -288,4 +309,47 @@ test('floating controls preserve proportions and keep overlay interactions indep
   await image.dispatch('pointermove', { pointerId: 24, screenX: 100, screenY: 100 });
   await image.dispatch('pointerup', { pointerId: 24 });
   assert.deepEqual(bounds, lockedBounds, 'locked overlays do not move when dragged');
+
+  for (const listener of windowListeners.get('blur') || []) listener();
+  assert.equal(controlsElement.hidden, true, 'the first overlay hides controls when it loses focus');
+
+  const secondElements = new Map();
+  const secondDocument = {
+    title: '',
+    activeElement: null,
+    querySelector(selector) {
+      if (!secondElements.has(selector)) secondElements.set(selector, new MockElement(selector));
+      return secondElements.get(selector);
+    },
+    addEventListener() {}
+  };
+  const secondState = { ...state, image: { ...state.image }, locked: false, clickThrough: false };
+  const secondFloatView = {
+    getOverlayImage: async () => ({ ...secondState, image: { ...secondState.image } }),
+    setOverlaySetting: async (setting, value) => ({ setting, value }),
+    onClickThroughChanged() {},
+    getOverlayBounds: async () => ({ x: 400, y: 300, width: 640, height: 480 }),
+    setOverlayBounds: async () => {},
+    resetOverlaySize: async () => {},
+    resetOverlay: async () => {},
+    closeOverlay: async () => {}
+  };
+  vm.runInNewContext(rendererSource, {
+    document: secondDocument,
+    window: { floatView: secondFloatView, addEventListener() {} },
+    console,
+    ResizeObserver: class {
+      constructor() {}
+      observe() {}
+    }
+  }, { filename: rendererPath });
+  await new Promise((resolve) => setImmediate(resolve));
+  const secondControls = secondDocument.querySelector('.overlay-controls');
+  const secondImage = secondDocument.querySelector('#image');
+  await secondImage.dispatch('load');
+  assert.equal(secondControls.hidden, true, 'a second overlay starts with its own controls hidden');
+  await secondImage.dispatch('pointerdown', { pointerId: 25, screenX: 10, screenY: 10 });
+  await secondImage.dispatch('pointerup', { pointerId: 25 });
+  assert.equal(secondControls.hidden, false, 'the second overlay can show its own controls');
+  assert.equal(controlsElement.hidden, true, 'showing the second overlay controls does not affect the first');
 });
