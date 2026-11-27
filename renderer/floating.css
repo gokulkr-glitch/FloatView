@@ -1,0 +1,134 @@
+:root {
+  color-scheme: dark;
+  font-family: 'Segoe UI', sans-serif;
+  background: transparent;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+body { color: #eef0f7; }
+[hidden] { display: none !important; }
+
+.overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+.image-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+#image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-drag: none;
+  cursor: move;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.loading, .error {
+  padding: 8px 11px;
+  border: 1px solid rgba(180, 191, 230, 0.18);
+  border-radius: 8px;
+  background: rgba(15, 18, 27, 0.82);
+  color: #d3d8e9;
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+}
+
+.loading { display: flex; align-items: center; gap: 9px; }
+.error { max-width: 80%; color: #f2a4a4; text-align: center; }
+.spinner { width: 15px; height: 15px; border: 2px solid rgba(133, 153, 255, 0.2); border-top-color: #8ca0ff; border-radius: 50%; animation: spin 850ms linear infinite; }
+
+.overlay-controls {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  display: grid;
+  gap: 5px;
+  max-width: min(520px, calc(100vw - 16px));
+  padding: 7px;
+  border: 1px solid rgba(193, 202, 238, 0.16);
+  border-radius: 10px;
+  background: #0d1019;
+  box-shadow: 0 5px 22px rgba(0, 0, 0, 0.24);
+  -webkit-app-region: no-drag;
+}
+
+.control-heading, .control-row { display: flex; align-items: center; gap: 5px; }
+.control-row { flex-wrap: wrap; }
+.control-heading { min-height: 23px; justify-content: space-between; }
+.drag-handle { overflow: hidden; color: #aeb8ed; font-size: 9px; font-weight: 700; letter-spacing: 1px; text-overflow: ellipsis; white-space: nowrap; cursor: move; -webkit-app-region: drag; }
+#image-name { margin-left: 7px; color: #e2e5f0; font-size: 10px; font-weight: 500; letter-spacing: 0; }
+.control-button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid rgba(165, 177, 225, 0.15);
+  border-radius: 6px;
+  background: #252c43;
+  color: #cbd3fa;
+  font: 10px 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.control-button:hover, .control-button[aria-pressed="true"] { border-color: #9eafff; background: #3a4a78; }
+.control-button:focus-visible, input:focus-visible { outline: 2px solid #9cacff; outline-offset: 2px; }
+.close-button { width: 25px; min-height: 23px; padding: 0; border: 0; background: #0d1019; color: #e4e6f0; font-size: 18px; line-height: 1; }
+.close-button:hover { background: #a73543; }
+.opacity-control { display: flex; align-items: center; gap: 6px; color: #b7bdd3; font-size: 10px; white-space: nowrap; }
+.opacity-control input { width: 82px; height: 13px; accent-color: #91a4ff; cursor: pointer; }
+.opacity-control output { min-width: 30px; color: #d3d8e9; font-size: 9px; text-align: right; }
+.hide-controls-button { border-color: #8998d5; background: #303d63; font-weight: 600; }
+.shortcut-note { flex: 1 1 100%; color: #b5bdd4; font-size: 9px; line-height: 1.35; }
+
+.resize-handle {
+  position: absolute;
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.resize-handle::after { position: absolute; width: 8px; height: 8px; border-color: #e0e7ff; border-style: solid; content: ''; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8)); }
+.resize-top-left { top: 1px; left: 1px; }
+.resize-top-left::after { top: 3px; left: 3px; border-width: 2px 0 0 2px; }
+.resize-top-right { top: 1px; right: 1px; cursor: nesw-resize; }
+.resize-top-right::after { top: 3px; right: 3px; border-width: 2px 2px 0 0; }
+.resize-bottom-left { bottom: 1px; left: 1px; cursor: nesw-resize; }
+.resize-bottom-left::after { bottom: 3px; left: 3px; border-width: 0 0 2px 2px; }
+.resize-bottom-right { right: 1px; bottom: 1px; }
+.resize-bottom-right::after { right: 3px; bottom: 3px; border-width: 0 2px 2px 0; }
+
+@keyframes spin { to { transform: rotate(360deg); } }

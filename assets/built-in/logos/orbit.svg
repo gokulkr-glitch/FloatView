@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+  <defs>
+    <linearGradient id="o" x1="176" y1="117" x2="466" y2="365" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6ce1ce"/>
+      <stop offset="1" stop-color="#5599fa"/>
+    </linearGradient>
+  </defs>
+  <circle cx="320" cy="240" r="83" fill="url(#o)"/>
+  <ellipse cx="320" cy="240" rx="211" ry="80" fill="none" stroke="#a4b5ff" stroke-width="15" transform="rotate(-25 320 240)"/>
+  <circle cx="495" cy="163" r="22" fill="#f3c981"/>
+</svg>

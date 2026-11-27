@@ -1,0 +1,398 @@
+const overlayElement = document.querySelector('.overlay');
+const imageElement = document.querySelector('#image');
+const imageStage = document.querySelector('#image-stage');
+const controlsElement = document.querySelector('.overlay-controls');
+const hideControlsButton = document.querySelector('#hide-controls-button');
+const loadingElement = document.querySelector('#loading');
+const errorElement = document.querySelector('#error');
+const opacityInput = document.querySelector('#opacity');
+const opacityValue = document.querySelector('#opacity-value');
+const rotateButton = document.querySelector('#rotate-button');
+const rotateCounterclockwiseButton = document.querySelector('#rotate-counterclockwise-button');
+const lockButton = document.querySelector('#lock-button');
+const stretchButton = document.querySelector('#stretch-button');
+const clickThroughButton = document.querySelector('#click-through-button');
+const resizeHandles = [
+  document.querySelector('#resize-top-left'),
+  document.querySelector('#resize-top-right'),
+  document.querySelector('#resize-bottom-left'),
+  document.querySelector('#resize-bottom-right')
+];
+let opacity = 1;
+let rotation = 0;
+let freeStretch = false;
+let locked = false;
+let clickThrough = false;
+let moveGesture;
+let pendingMoveBounds;
+let moveUpdateInProgress = false;
+let resizeGesture;
+let pendingResizeBounds;
+let resizeUpdateInProgress = false;
+
+document.querySelector('#close-button').addEventListener('click', () => runOverlayAction(
+  () => window.floatView.closeOverlay()
+));
+hideControlsButton.addEventListener('click', hideControls);
+imageElement.addEventListener('pointerdown', beginImageMove);
+imageElement.addEventListener('pointermove', updateImageMove);
+imageElement.addEventListener('pointerup', endImageMove);
+imageElement.addEventListener('pointercancel', endImageMove);
+imageElement.addEventListener('keydown', handleImageKeydown);
+opacityInput.addEventListener('input', handleOpacityInput);
+rotateButton.addEventListener('click', () => updateSetting('rotation', (rotation + 90) % 360));
+rotateCounterclockwiseButton.addEventListener('click', () => updateSetting('rotation', (rotation + 270) % 360));
+lockButton.addEventListener('click', () => updateSetting('locked', !locked));
+stretchButton.addEventListener('click', () => updateSetting('freeStretch', !freeStretch));
+clickThroughButton.addEventListener('click', () => updateSetting('clickThrough', !clickThrough));
+document.querySelector('#reset-size-button').addEventListener('click', () => runOverlayAction(async () => {
+  await window.floatView.resetOverlaySize();
+  renderImageGeometry();
+}));
+document.querySelector('#reset-rotation-button').addEventListener('click', () => updateSetting('rotation', 0));
+document.querySelector('#reset-opacity-button').addEventListener('click', () => updateSetting('opacity', 1));
+document.querySelector('#reset-button').addEventListener('click', () => runOverlayAction(async () => {
+  await window.floatView.resetOverlay();
+  opacity = 1;
+  rotation = 0;
+  freeStretch = false;
+  clickThrough = false;
+  renderSettings();
+}));
+
+new ResizeObserver(renderImageGeometry).observe(imageStage);
+document.addEventListener('pointerdown', hideControlsWhenClickingOutside);
+window.addEventListener('blur', hideControls);
+for (const handle of resizeHandles) {
+  handle.addEventListener('pointerdown', (event) => beginResize(event, handle));
+  handle.addEventListener('pointermove', updateResize);
+  handle.addEventListener('pointerup', endResize);
+  handle.addEventListener('pointercancel', endResize);
+  handle.addEventListener('keydown', resizeFromKeyboard);
+}
+window.floatView.onClickThroughChanged((enabled) => {
+  clickThrough = enabled;
+  if (enabled) hideControls();
+  else showControls();
+  renderSettings();
+});
+
+window.floatView.getOverlayImage().then((overlay) => {
+  document.title = overlay.image.filename;
+  document.querySelector('#image-name').textContent = overlay.image.filename;
+  opacity = overlay.opacity;
+  rotation = overlay.rotation;
+  locked = overlay.locked;
+  clickThrough = overlay.clickThrough;
+  freeStretch = overlay.freeStretch;
+  renderSettings();
+
+  imageElement.alt = overlay.image.filename;
+  imageElement.addEventListener('load', () => {
+    loadingElement.hidden = true;
+    imageElement.hidden = false;
+    renderImageGeometry();
+  }, { once: true });
+  imageElement.addEventListener('error', () => showError('The image file could not be displayed.'), { once: true });
+  imageElement.src = overlay.image.src;
+}).catch((error) => {
+  console.error('Unable to load floating image:', error);
+  showError(error.message || 'Image could not be loaded.');
+});
+
+async function updateSetting(setting, value) {
+  try {
+    const result = await window.floatView.setOverlaySetting(setting, value);
+    if (setting === 'opacity') opacity = result.value;
+    if (setting === 'rotation') rotation = result.value;
+    if (setting === 'locked') locked = result.value;
+    if (setting === 'freeStretch') freeStretch = result.value;
+    if (setting === 'clickThrough') clickThrough = result.value;
+    renderSettings();
+  } catch (error) {
+    console.error(`Unable to update overlay ${setting}:`, error);
+    renderSettings();
+    showError(error.message || 'The overlay setting could not be updated.');
+  }
+}
+
+function showControls() {
+  controlsElement.hidden = false;
+  controlsElement.setAttribute('aria-hidden', 'false');
+  for (const handle of resizeHandles) {
+    handle.hidden = false;
+    handle.setAttribute('aria-hidden', 'false');
+  }
+}
+
+function hideControls() {
+  if (controlsElement.contains(document.activeElement)) document.activeElement.blur();
+  controlsElement.hidden = true;
+  controlsElement.setAttribute('aria-hidden', 'true');
+  for (const handle of resizeHandles) {
+    handle.hidden = true;
+    handle.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function hideControlsWhenClickingOutside(event) {
+  if (
+    event.target === imageElement ||
+    controlsElement.contains(event.target) ||
+    resizeHandles.includes(event.target)
+  ) return;
+  hideControls();
+}
+
+function handleImageKeydown(event) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  showControls();
+}
+
+async function beginImageMove(event) {
+  if (event.button !== 0) return;
+  showControls();
+  if (locked || clickThrough) return;
+  event.preventDefault();
+  const gesture = {
+    pointerId: event.pointerId,
+    startX: event.screenX,
+    startY: event.screenY,
+    currentX: event.screenX,
+    currentY: event.screenY,
+    bounds: undefined
+  };
+  moveGesture = gesture;
+  imageElement.setPointerCapture(event.pointerId);
+  try {
+    gesture.bounds = await window.floatView.getOverlayBounds();
+    if (moveGesture === gesture) queueImageMove(gesture);
+  } catch (error) {
+    moveGesture = undefined;
+    console.error('Unable to read overlay bounds:', error);
+    showError(error.message || 'The overlay could not be moved.');
+  }
+}
+
+function updateImageMove(event) {
+  if (!moveGesture || moveGesture.pointerId !== event.pointerId) return;
+  moveGesture.currentX = event.screenX;
+  moveGesture.currentY = event.screenY;
+  if (moveGesture.bounds) queueImageMove(moveGesture);
+}
+
+function endImageMove(event) {
+  if (!moveGesture || moveGesture.pointerId !== event.pointerId) return;
+  moveGesture = undefined;
+  if (imageElement.hasPointerCapture(event.pointerId)) imageElement.releasePointerCapture(event.pointerId);
+}
+
+function queueImageMove(gesture) {
+  const deltaX = gesture.currentX - gesture.startX;
+  const deltaY = gesture.currentY - gesture.startY;
+  if (!gesture.bounds || deltaX * deltaX + deltaY * deltaY < 9) return;
+  pendingMoveBounds = {
+    ...gesture.bounds,
+    x: Math.round(gesture.bounds.x + deltaX),
+    y: Math.round(gesture.bounds.y + deltaY)
+  };
+  if (!moveUpdateInProgress) flushMoveQueue();
+}
+
+async function flushMoveQueue() {
+  moveUpdateInProgress = true;
+  try {
+    while (pendingMoveBounds) {
+      const bounds = pendingMoveBounds;
+      pendingMoveBounds = undefined;
+      await window.floatView.setOverlayBounds(bounds);
+    }
+  } catch (error) {
+    pendingMoveBounds = undefined;
+    console.error('Unable to move overlay:', error);
+    showError(error.message || 'The overlay could not be moved.');
+  } finally {
+    moveUpdateInProgress = false;
+    if (pendingMoveBounds) flushMoveQueue();
+  }
+}
+
+function handleOpacityInput() {
+  const value = Number(opacityInput.value);
+  imageElement.style.opacity = String(value);
+  opacityValue.value = `${Math.round(value * 100)}%`;
+  return updateSetting('opacity', value);
+}
+
+async function runOverlayAction(action) {
+  try {
+    await action();
+  } catch (error) {
+    console.error('Unable to update overlay:', error);
+    showError(error.message || 'The overlay could not be updated.');
+  }
+}
+
+function renderSettings() {
+  opacityInput.value = String(opacity);
+  opacityValue.value = `${Math.round(opacity * 100)}%`;
+  imageElement.style.opacity = String(opacity);
+  imageElement.style.transform = `rotate(${rotation}deg)`;
+  imageElement.style.objectFit = freeStretch ? 'fill' : 'contain';
+  renderImageGeometry();
+  lockButton.setAttribute('aria-pressed', String(locked));
+  lockButton.textContent = locked ? 'Unlock' : 'Lock';
+  stretchButton.setAttribute('aria-pressed', String(freeStretch));
+  stretchButton.textContent = freeStretch ? 'Free stretch' : 'Stretch';
+  clickThroughButton.setAttribute('aria-pressed', String(clickThrough));
+  clickThroughButton.textContent = clickThrough ? 'Click-through on' : 'Click-through';
+}
+
+async function beginResize(event, handle) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const gesture = {
+    handle,
+    corner: handle.dataset.corner,
+    pointerId: event.pointerId,
+    startX: event.screenX,
+    startY: event.screenY,
+    currentX: event.screenX,
+    currentY: event.screenY,
+    bounds: undefined
+  };
+  resizeGesture = gesture;
+  handle.setPointerCapture(event.pointerId);
+  try {
+    gesture.bounds = await window.floatView.getOverlayBounds();
+    if (resizeGesture === gesture) queueResize(gesture);
+  } catch (error) {
+    resizeGesture = undefined;
+    console.error('Unable to read overlay bounds:', error);
+    showError(error.message || 'The overlay could not be resized.');
+  }
+}
+
+function updateResize(event) {
+  if (!resizeGesture || resizeGesture.pointerId !== event.pointerId) return;
+  resizeGesture.currentX = event.screenX;
+  resizeGesture.currentY = event.screenY;
+  if (resizeGesture.bounds) queueResize(resizeGesture);
+}
+
+function endResize(event) {
+  if (!resizeGesture || resizeGesture.pointerId !== event.pointerId) return;
+  const { handle } = resizeGesture;
+  resizeGesture = undefined;
+  if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+}
+
+async function resizeFromKeyboard(event) {
+  const deltas = {
+    ArrowLeft: [-10, 0],
+    ArrowRight: [10, 0],
+    ArrowUp: [0, -10],
+    ArrowDown: [0, 10]
+  };
+  const delta = deltas[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  try {
+    const bounds = await window.floatView.getOverlayBounds();
+    queueResize({
+      bounds,
+      corner: event.currentTarget.dataset.corner,
+      startX: 0,
+      startY: 0,
+      currentX: delta[0],
+      currentY: delta[1]
+    });
+  } catch (error) {
+    console.error('Unable to resize overlay with the keyboard:', error);
+    showError(error.message || 'The overlay could not be resized.');
+  }
+}
+
+function queueResize(gesture) {
+  pendingResizeBounds = getResizedBounds(
+    gesture.bounds,
+    gesture.corner,
+    gesture.currentX - gesture.startX,
+    gesture.currentY - gesture.startY,
+    freeStretch
+  );
+  if (!resizeUpdateInProgress) flushResizeQueue();
+}
+
+async function flushResizeQueue() {
+  resizeUpdateInProgress = true;
+  try {
+    while (pendingResizeBounds) {
+      const bounds = pendingResizeBounds;
+      pendingResizeBounds = undefined;
+      await window.floatView.setOverlayBounds(bounds);
+    }
+  } catch (error) {
+    pendingResizeBounds = undefined;
+    console.error('Unable to resize overlay:', error);
+    showError(error.message || 'The overlay could not be resized.');
+  } finally {
+    resizeUpdateInProgress = false;
+    if (pendingResizeBounds) flushResizeQueue();
+  }
+}
+
+function getResizedBounds(bounds, corner, deltaX, deltaY, allowFreeStretch) {
+  const fromLeft = corner.includes('left');
+  const fromTop = corner.includes('top');
+  let width = bounds.width + (fromLeft ? -deltaX : deltaX);
+  let height = bounds.height + (fromTop ? -deltaY : deltaY);
+
+  if (allowFreeStretch) {
+    width = Math.max(120, Math.min(10000, width));
+    height = Math.max(100, Math.min(10000, height));
+  } else {
+    const ratio = bounds.width / bounds.height;
+    const widthFromHeight = height * ratio;
+    const widthChange = Math.abs(width - bounds.width);
+    const heightChange = Math.abs(widthFromHeight - bounds.width);
+    const minWidth = Math.max(120, 100 * ratio);
+    const maxWidth = Math.min(10000, 10000 * ratio);
+    width = Math.max(minWidth, Math.min(maxWidth, widthChange >= heightChange ? width : widthFromHeight));
+    height = width / ratio;
+  }
+
+  width = Math.round(width);
+  height = Math.round(height);
+  return {
+    x: Math.round(fromLeft ? bounds.x + bounds.width - width : bounds.x),
+    y: Math.round(fromTop ? bounds.y + bounds.height - height : bounds.y),
+    width,
+    height
+  };
+}
+
+function renderImageGeometry() {
+  if (!imageElement.naturalWidth || !imageElement.naturalHeight) return;
+  const stageWidth = imageStage.clientWidth;
+  const stageHeight = imageStage.clientHeight;
+  const quarterTurn = Math.abs(rotation % 180) === 90;
+  const availableWidth = quarterTurn ? stageHeight : stageWidth;
+  const availableHeight = quarterTurn ? stageWidth : stageHeight;
+  if (freeStretch) {
+    imageElement.style.width = `${availableWidth}px`;
+    imageElement.style.height = `${availableHeight}px`;
+    return;
+  }
+  const scale = Math.min(availableWidth / imageElement.naturalWidth, availableHeight / imageElement.naturalHeight);
+  imageElement.style.width = `${imageElement.naturalWidth * scale}px`;
+  imageElement.style.height = `${imageElement.naturalHeight * scale}px`;
+}
+
+function showError(message) {
+  loadingElement.hidden = true;
+  errorElement.textContent = message;
+  errorElement.hidden = false;
+}

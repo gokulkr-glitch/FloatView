@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' floatview: data:; style-src 'self'; script-src 'self'">
+    <title>FloatView Overlay</title>
+    <link rel="stylesheet" href="floating.css">
+    <script src="floating.js" defer></script>
+  </head>
+  <body>
+    <main class="overlay">
+      <div class="image-stage" id="image-stage">
+        <div class="loading" id="loading" role="status"><span class="spinner"></span><span>Loading image…</span></div>
+        <div class="error" id="error" hidden>Image could not be loaded.</div>
+        <img id="image" alt="" tabindex="0" aria-label="Select image to show overlay controls" hidden>
+      </div>
+      <section class="overlay-controls" aria-label="Floating image controls" aria-hidden="true" hidden>
+        <div class="control-heading">
+          <span class="drag-handle" id="drag-handle" title="Drag here to move the overlay">FLOATVIEW <span id="image-name"></span></span>
+          <button class="control-button close-button" id="close-button" type="button" title="Close overlay" aria-label="Close overlay">×</button>
+        </div>
+        <div class="control-row">
+          <label class="opacity-control" for="opacity">
+            <span>Opacity</span>
+            <input id="opacity" type="range" min="0.1" max="1" value="1" step="0.01">
+            <output id="opacity-value" for="opacity">100%</output>
+          </label>
+          <button class="control-button" id="rotate-counterclockwise-button" type="button" title="Rotate counterclockwise by 90 degrees" aria-label="Rotate counterclockwise">↶ 90°</button>
+          <button class="control-button" id="rotate-button" type="button" title="Rotate clockwise by 90 degrees" aria-label="Rotate clockwise">↷ 90°</button>
+          <button class="control-button" id="lock-button" type="button" aria-pressed="false">Lock</button>
+          <button class="control-button" id="stretch-button" type="button" aria-pressed="false" title="Allow free stretching">Stretch</button>
+          <button class="control-button click-through-button" id="click-through-button" type="button" aria-pressed="false" title="Use the configured shortcut or Manage overlays to restore input">Click-through</button>
+          <button class="control-button" id="reset-size-button" type="button" title="Reset overlay dimensions">Reset size</button>
+          <button class="control-button" id="reset-rotation-button" type="button" title="Reset rotation">Reset rotation</button>
+          <button class="control-button" id="reset-opacity-button" type="button" title="Reset opacity to 100%">Reset opacity</button>
+          <button class="control-button" id="reset-button" type="button" title="Reset size and appearance">Reset all</button>
+          <button class="control-button hide-controls-button" id="hide-controls-button" type="button">Hide Controls</button>
+          <span class="shortcut-note">If input is ignored, use the configured recovery shortcut or turn Click-through off in Manage overlays.</span>
+        </div>
+      </section>
+      <button class="resize-handle resize-top-left" id="resize-top-left" type="button" data-corner="top-left" aria-label="Resize overlay from top-left corner" aria-hidden="true" title="Resize overlay" hidden></button>
+      <button class="resize-handle resize-top-right" id="resize-top-right" type="button" data-corner="top-right" aria-label="Resize overlay from top-right corner" aria-hidden="true" title="Resize overlay" hidden></button>
+      <button class="resize-handle resize-bottom-left" id="resize-bottom-left" type="button" data-corner="bottom-left" aria-label="Resize overlay from bottom-left corner" aria-hidden="true" title="Resize overlay" hidden></button>
+      <button class="resize-handle resize-bottom-right" id="resize-bottom-right" type="button" data-corner="bottom-right" aria-label="Resize overlay from bottom-right corner" aria-hidden="true" title="Resize overlay" hidden></button>
+    </main>
+  </body>
+</html>

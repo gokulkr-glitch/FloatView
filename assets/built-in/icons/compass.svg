@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">
+  <defs>
+    <linearGradient id="needle" x1="144" y1="110" x2="336" y2="370" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b9c9ff"/>
+      <stop offset="1" stop-color="#7086ef"/>
+    </linearGradient>
+  </defs>
+  <circle cx="240" cy="240" r="152" fill="none" stroke="#9eafff" stroke-opacity=".82" stroke-width="18"/>
+  <circle cx="240" cy="240" r="116" fill="none" stroke="#c6d0ff" stroke-opacity=".4" stroke-width="3"/>
+  <path d="m306 155-37 108-95 62 37-108z" fill="url(#needle)"/>
+  <circle cx="240" cy="240" r="13" fill="#f3f5ff"/>
+</svg>

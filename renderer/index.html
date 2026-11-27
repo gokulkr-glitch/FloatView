@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' floatview: data:; style-src 'self'; script-src 'self'">
+    <title>FloatView — Quick Selector</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="FloatView home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="3"></rect><circle cx="15.5" cy="9" r="1.5"></circle><path d="m5 17 5-5 3.4 3.4 2.2-2.2L20 17"></path></svg>
+          </span>
+          <span class="brand-name">FloatView</span>
+        </a>
+        <div class="topbar-right">
+          <span class="shortcut-hint"><span id="toggle-shortcut-label">Ctrl + Shift + Space</span><span class="shortcut-label">to toggle</span></span>
+          <button class="settings-button" id="shortcut-settings-button" type="button">Settings</button>
+          <span class="status-indicator"><span class="status-dot"></span>Ready</span>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <section class="page-heading" aria-labelledby="page-title">
+          <div class="heading-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span> YOUR WORKSPACE</div>
+            <h1 id="page-title">Image library<span class="heading-period">.</span></h1>
+            <p class="subtitle">A little space for the images you want close at hand.</p>
+          </div>
+          <button class="primary-button" id="import-button" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5M4 12.5v3A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-3"></path></svg>
+            <span>Import images</span>
+          </button>
+        </section>
+
+        <div class="library-toolbar">
+          <div class="library-title">
+            <h2 id="collection-title">Built-in assets</h2>
+            <span class="image-count" id="image-count" aria-live="polite">—</span>
+          </div>
+          <span class="format-hint">PNG · JPG · WEBP · GIF · BMP</span>
+        </div>
+
+        <section class="library-controls" aria-label="Library filters">
+          <div class="source-tabs" role="tablist" aria-label="Image sources">
+            <button class="source-tab is-active" id="builtins-tab" role="tab" aria-selected="true" type="button">Built-in assets</button>
+            <button class="source-tab" id="personal-tab" role="tab" aria-selected="false" type="button">My images</button>
+          </div>
+          <div class="library-filters">
+            <label class="search-field">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.8"></circle><path d="m13.2 13.2 4 4"></path></svg>
+              <input id="search-input" type="search" placeholder="Search images" autocomplete="off">
+            </label>
+            <select id="category-filter" aria-label="Filter by category">
+              <option value="all">All categories</option>
+            </select>
+            <label class="sort-control" for="sort-order">
+              <span>Sort</span>
+              <select id="sort-order" aria-label="Sort images">
+                <option value="name">Name</option>
+                <option value="date">Date added</option>
+                <option value="recent">Recently used</option>
+              </select>
+            </label>
+            <label class="favorites-filter" for="favorites-only">
+              <input id="favorites-only" type="checkbox">
+              <span>Favorites</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="recent-section" id="recent-section" aria-label="Recently used images" hidden>
+          <div class="recent-heading"><h2>Recently used</h2><span>Preview before placing</span></div>
+          <div class="recent-grid" id="recent-grid"></div>
+        </section>
+
+        <section class="overlay-manager" aria-labelledby="overlay-manager-title">
+          <div class="overlay-manager-header">
+            <div class="overlay-manager-heading">
+              <h2 id="overlay-manager-title">Manage overlays</h2>
+              <span class="image-count" id="overlay-count" aria-live="polite">0</span>
+              <p>Independent windows · Disable click-through here if an overlay stops accepting input.</p>
+            </div>
+            <div class="overlay-manager-tools" aria-label="Manage all overlays">
+              <button class="overlay-action-button" id="hide-all-overlays" type="button">Hide all</button>
+              <button class="overlay-action-button" id="show-all-overlays" type="button">Show all</button>
+              <button class="overlay-action-button" id="reset-overlay-layout" type="button">Reset layout</button>
+              <button class="overlay-action-button" id="restore-previous-session" type="button" disabled>Restore previous session</button>
+              <button class="overlay-action-button overlay-close-button" id="close-all-overlays" type="button">Close all</button>
+            </div>
+          </div>
+          <p class="overlay-empty-state" id="overlay-empty-state">No active overlays. Place an asset to add one.</p>
+          <div class="overlay-list" id="overlay-list"></div>
+        </section>
+
+        <div class="personal-tools" id="personal-tools" hidden>
+          <label for="import-category">Import category</label>
+          <input id="import-category" type="text" maxlength="40" value="Uncategorized" placeholder="e.g. Brand logos">
+          <button class="overlay-action-button" id="manage-categories" type="button">Manage categories</button>
+        </div>
+        <div class="notice error-notice" id="error-notice" role="alert" hidden>
+          <span class="notice-icon" aria-hidden="true">!</span>
+          <span id="error-message"></span>
+          <button class="dismiss-button" id="dismiss-error" type="button" aria-label="Dismiss error">×</button>
+        </div>
+
+        <section class="library-region" aria-label="Image collection">
+          <div class="loading-state" id="loading-state" role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Loading your image library…</span>
+          </div>
+          <div class="empty-state" id="empty-state" hidden>
+            <div class="empty-art" aria-hidden="true">
+              <span class="art-glow"></span>
+              <div class="art-frame"><svg viewBox="0 0 72 60"><rect x="8" y="7" width="56" height="46" rx="7"></rect><circle cx="46" cy="21" r="5"></circle><path d="m14 45 15-15 12 12 8-8 9 10"></path></svg></div>
+              <span class="art-spark spark-one"></span><span class="art-spark spark-two"></span>
+            </div>
+            <h3>Your collection starts here</h3>
+            <p>Import a few images to keep them ready for your desktop.</p>
+            <button class="secondary-button" id="empty-import-button" type="button">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5M4 12.5v3A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-3"></path></svg>
+              Import your first images
+            </button>
+          </div>
+          <div class="load-error-state" id="load-error-state" hidden>
+            <div class="load-error-icon" aria-hidden="true">!</div>
+            <h3>Library couldn’t be loaded</h3>
+            <p id="load-error-message">Check your application data and try again.</p>
+            <button class="secondary-button" id="retry-button" type="button">Try again</button>
+          </div>
+          <div class="image-grid" id="image-grid" aria-live="polite"></div>
+        </section>
+
+        <footer class="footer">
+          <span class="footer-mark" aria-hidden="true">✦</span>
+          <span>Imported images are stored on this device</span>
+          <span class="footer-shortcut">Quick toggle <span id="footer-toggle-shortcut">Ctrl + Shift + Space</span></span>
+        </footer>
+      </main>
+      <dialog class="preview-dialog" id="preview-dialog" aria-labelledby="preview-title">
+        <div class="preview-dialog-heading">
+          <div>
+            <span class="dialog-eyebrow">IMAGE PREVIEW</span>
+            <h2 id="preview-title"></h2>
+            <span class="preview-category" id="preview-category"></span>
+          </div>
+          <button class="dialog-close" id="close-preview" type="button" aria-label="Close preview">×</button>
+        </div>
+        <div class="preview-image-frame">
+          <img id="preview-image" alt="">
+        </div>
+        <p class="preview-metadata" id="preview-metadata" role="status" aria-live="polite">Image details will appear here.</p>
+        <label class="preview-target" for="preview-overlay-select">
+          <span>Placement target</span>
+          <select id="preview-overlay-select" aria-label="Create a new overlay or replace an open one">
+            <option value="">Create a new overlay</option>
+          </select>
+        </label>
+        <label class="preview-target" for="preview-display-select">
+          <span>Place on monitor</span>
+          <select id="preview-display-select" aria-label="Choose a monitor for the new overlay">
+            <option value="">Default display</option>
+          </select>
+        </label>
+        <p class="dialog-error" id="preview-display-error" role="alert" hidden></p>
+        <div class="preview-dialog-actions">
+          <span>Transparent areas are shown on a checkerboard.</span>
+          <div>
+            <button class="dialog-secondary" id="cancel-preview" type="button">Cancel</button>
+            <button class="primary-button" id="preview-place-button" type="button">Place on Screen</button>
+          </div>
+        </div>
+      </dialog>
+      <dialog class="confirm-dialog" id="placement-confirmation" aria-labelledby="confirmation-title">
+        <div class="confirm-symbol" aria-hidden="true">↗</div>
+        <h2 id="confirmation-title">Place on your desktop?</h2>
+        <p id="confirmation-message"></p>
+        <div class="confirm-actions">
+          <button class="dialog-secondary" id="cancel-placement" type="button">Back to preview</button>
+          <button class="primary-button" id="confirm-placement" type="button">Confirm placement</button>
+        </div>
+      </dialog>
+      <dialog class="settings-dialog asset-edit-dialog" id="asset-edit-dialog" aria-labelledby="asset-edit-title">
+        <div class="preview-dialog-heading">
+          <div>
+            <span class="dialog-eyebrow">MY ASSETS</span>
+            <h2 id="asset-edit-title">Edit image</h2>
+          </div>
+          <button class="dialog-close" id="close-asset-edit" type="button" aria-label="Close image editor">×</button>
+        </div>
+        <label class="setting-row" for="asset-name-input">
+          <span>Image name</span>
+          <input id="asset-name-input" type="text" maxlength="180">
+        </label>
+        <label class="setting-row" for="asset-category-input">
+          <span>Category</span>
+          <select id="asset-category-input"></select>
+        </label>
+        <p class="dialog-error" id="asset-edit-error" role="alert" hidden></p>
+        <div class="confirm-actions">
+          <button class="dialog-secondary" id="cancel-asset-edit" type="button">Cancel</button>
+          <button class="primary-button" id="save-asset-edit" type="button">Save changes</button>
+        </div>
+      </dialog>
+      <dialog class="settings-dialog category-manager-dialog" id="category-manager-dialog" aria-labelledby="category-manager-title">
+        <div class="preview-dialog-heading">
+          <div>
+            <span class="dialog-eyebrow">MY ASSETS</span>
+            <h2 id="category-manager-title">Manage categories</h2>
+            <p class="settings-description">Rename categories or remove them; images in a removed category move to Uncategorized.</p>
+          </div>
+          <button class="dialog-close" id="close-category-manager" type="button" aria-label="Close category manager">×</button>
+        </div>
+        <div class="category-create-row">
+          <label class="visually-hidden" for="new-category-name">New category name</label>
+          <input id="new-category-name" type="text" maxlength="40" placeholder="New category name">
+          <button class="primary-button" id="create-category-button" type="button">Add category</button>
+        </div>
+        <p class="dialog-error" id="category-manager-error" role="alert" hidden></p>
+        <div class="category-list" id="category-list"></div>
+        <div class="confirm-actions">
+          <button class="dialog-secondary" id="done-category-manager" type="button">Done</button>
+        </div>
+      </dialog>
+      <dialog class="settings-dialog" id="shortcut-settings-dialog" aria-labelledby="shortcut-settings-title">
+        <div class="preview-dialog-heading">
+          <div>
+            <span class="dialog-eyebrow">APPLICATION SETTINGS</span>
+            <h2 id="shortcut-settings-title">Settings</h2>
+            <p class="settings-description">Configure global shortcuts. They remain active while another application is in front.</p>
+          </div>
+          <button class="dialog-close" id="close-shortcut-settings" type="button" aria-label="Close shortcut settings">×</button>
+        </div>
+        <section class="settings-section" aria-labelledby="global-shortcuts-heading">
+          <div class="settings-section-heading">
+            <h3 id="global-shortcuts-heading">Global shortcuts</h3>
+            <p>Choose combinations that do not conflict with other applications.</p>
+          </div>
+          <label class="setting-row" for="shortcut-toggle-selector">
+            <span>Show or hide selector</span>
+            <select id="shortcut-toggle-selector"></select>
+          </label>
+          <label class="setting-row" for="shortcut-next-image">
+            <span>Next image</span>
+            <select id="shortcut-next-image"></select>
+          </label>
+          <label class="setting-row" for="shortcut-previous-image">
+            <span>Previous image</span>
+            <select id="shortcut-previous-image"></select>
+          </label>
+          <label class="setting-row" for="shortcut-click-through">
+            <span>Toggle click-through</span>
+            <select id="shortcut-click-through"></select>
+          </label>
+          <label class="setting-checkbox" for="quick-switch-enabled">
+            <input id="quick-switch-enabled" type="checkbox">
+            <span>Enable next/previous image shortcuts</span>
+          </label>
+          <p class="shortcut-status" id="shortcut-status" role="status" aria-live="polite"></p>
+        </section>
+        <section class="settings-section settings-behavior" aria-labelledby="application-behavior-heading">
+          <div class="settings-section-heading">
+            <h3 id="application-behavior-heading">Application behavior</h3>
+            <p>FloatView stays available from the system tray while its selector is hidden. Use the tray menu to show or hide overlays, reset their layout, or quit.</p>
+          </div>
+          <p>Personal images and categories are stored persistently on this device. Built-in assets are loaded offline from the application manifest.</p>
+        </section>
+        <div class="confirm-actions">
+          <button class="dialog-secondary" id="cancel-shortcut-settings" type="button">Cancel</button>
+          <button class="primary-button" id="save-shortcut-settings" type="button">Save settings</button>
+        </div>
+      </dialog>
+    </div>
+  </body>
+</html>

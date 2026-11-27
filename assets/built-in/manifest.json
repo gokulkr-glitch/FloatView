@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "categories": [
+    "Logos",
+    "Watermarks",
+    "Icons",
+    "Graphics"
+  ],
+  "assets": [
+    {
+      "id": "builtin:logo-aurora",
+      "name": "Aurora",
+      "category": "Logos",
+      "path": "logos/aurora.svg"
+    },
+    {
+      "id": "builtin:logo-orbit",
+      "name": "Orbit",
+      "category": "Logos",
+      "path": "logos/orbit.svg"
+    },
+    {
+      "id": "builtin:watermark-floatview",
+      "name": "FloatView watermark",
+      "category": "Watermarks",
+      "path": "watermarks/floatview.svg"
+    },
+    {
+      "id": "builtin:icon-compass",
+      "name": "Compass",
+      "category": "Icons",
+      "path": "icons/compass.svg"
+    },
+    {
+      "id": "builtin:abstract-prism",
+      "name": "Prism",
+      "category": "Graphics",
+      "path": "graphics/prism.svg"
+    }
+  ]
+}
