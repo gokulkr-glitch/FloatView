@@ -1,79 +1,1181 @@
 # FloatView
 
-FloatView is a Windows floating transparent image and logo overlay utility. PNG alpha is preserved from the source file through its persistent copy and the transparent Electron overlay window. Imported files are copied into Electron's per-user application data folder and remain available after the app restarts.
+FloatView is a Windows desktop utility for placing transparent PNG, WEBP, and other supported images as independent always-on-top overlays. It provides an offline built-in asset library, a persistent personal image library, a quick selector, global shortcuts, a system tray, multiple-monitor recovery, and per-overlay editing controls.
 
-## Run locally
+FloatView is an Electron desktop application. It is not a browser-only website.
 
-1. Install Node.js (LTS recommended).
-2. From the project folder run `npm install`.
-3. Run the alpha/overlay regression test with `npm test`.
-4. Start the desktop app with `npm start`.
+## Table of contents
 
-## Build a Windows release
+- [Project goals](#project-goals)
+- [Current feature set](#current-feature-set)
+- [User interface guide](#user-interface-guide)
+- [Keyboard and mouse controls](#keyboard-and-mouse-controls)
+- [Built-in asset library](#built-in-asset-library)
+- [Personal asset library](#personal-asset-library)
+- [Floating overlays](#floating-overlays)
+- [Transparency and image rendering](#transparency-and-image-rendering)
+- [Multiple monitors and persistence](#multiple-monitors-and-persistence)
+- [System tray](#system-tray)
+- [Architecture](#architecture)
+- [Security](#security)
+- [Project files](#project-files)
+- [Data locations](#data-locations)
+- [Development setup](#development-setup)
+- [Running and testing](#running-and-testing)
+- [Windows installer](#windows-installer)
+- [Release status](#release-status)
+- [Development history and problems solved](#development-history-and-problems-solved)
+- [Testing status](#testing-status)
+- [Known limitations](#known-limitations)
+- [Manual validation checklist](#manual-validation-checklist)
+- [Troubleshooting](#troubleshooting)
+- [Maintaining built-in assets](#maintaining-built-in-assets)
 
-Run `npm install`, then `npm run dist:win` on Windows. This creates a per-user Windows x64 NSIS installer at `dist/FloatView-Setup-1.0.0-x64.exe`, with Start Menu and desktop shortcuts. The installer bundles `assets` as resources outside `app.asar`; the app resolves the built-in manifest from that installed resources directory. Imported images and settings remain in Electron's per-user application data folder, outside the installation. Updates preserve that folder, and uninstall is configured not to remove it.
+## Project goals
 
-The installer is currently unsigned because no code-signing certificate is configured. Windows may show an unverified-publisher or SmartScreen warning. Do not bypass warnings on builds from untrusted sources.
+FloatView was developed to allow users to:
 
-### Batch 7 release verification
+1. Keep logos, watermarks, icons, graphics, and personal images visible above desktop applications.
+2. Preserve image transparency, especially for PNG and supported WEBP alpha channels.
+3. Open several images at once without accidentally replacing or affecting another overlay.
+4. Edit each overlay independently.
+5. Remember overlay image, position, size, opacity, rotation, lock state, click-through state, stretch state, and monitor.
+6. Use global shortcuts while another application is in the foreground.
+7. Keep personal assets outside the installation directory so updates and normal uninstall behavior do not delete the library.
 
-- Build result: Windows x64 NSIS installer built successfully with Electron 45.5.0 and electron-builder 26.18.0.
-- Installer: `dist/FloatView-Setup-1.0.0-x64.exe` (121,506,587 bytes; unsigned).
-- Automated tests: `npm test` passed, 3/3 tests.
-- Dependency audit: `npm audit` reported 0 vulnerabilities.
-- Package inspection: `app.asar` contains the main process, preload, selector, and floating-window files; all 5 built-in manifest assets and the 7-frame icon were verified in packaged resources.
-- The packaged app was launched for a desktop smoke test, but no FloatView window appeared in the desktop window inventory. The installer was not installed. Therefore tray interaction, global shortcuts in a real desktop session, visible alpha transparency, and physical multi-monitor behavior have not been verified.
+## Current feature set
 
-The NSIS configuration creates a per-user installation with Start Menu and desktop shortcuts, keeps personal data outside the installation, and disables app-data deletion on uninstall. These installer/update/uninstall behaviors are configured but have not been exercised by installing and uninstalling the installer.
+### Library
 
-The regression tests import four distinct generated PNGs containing transparent and opaque pixels, confirm source bytes and alpha survive persistent copying and custom-protocol serving, and exercise independent overlay settings, visibility, replacement, and closing.
+- Two image sources: **Built-in assets** and **My images**.
+- Search by filename or category.
+- Filter by category.
+- Filter by favorites.
+- Sort by name, date added, or recently used.
+- Recently used row containing the latest assets.
+- Persistent favorite assets.
+- Persistent personal category management.
+- Multi-file import for PNG, JPG, JPEG, WEBP, GIF, and BMP.
+- Personal image rename, category assignment, replacement, and confirmed deletion.
+- Loading, empty, and error states.
+- Image preview with dimensions and transparency detection.
+- Checkerboard preview background, displayed only for preview/selector transparency analysis.
 
-The first window is a selector with separate **Built-in assets** and **My images** sources. Built-in artwork is offline and manifest-driven: add an asset file under `assets/built-in`, then add its ID, display name, category, and relative path to `assets/built-in/manifest.json`. The manifest includes Logos, Watermarks, Icons, and Graphics categories. Search, filter, sort by name/date/recent use, mark favorites, and import multiple PNG, JPG, JPEG, WEBP, GIF, or BMP files into personal categories. **Manage categories** supports creating, renaming, and deleting custom categories; deleting a category moves its images to Uncategorized. Personal image cards support rename/recategorize, replace-from-file, and confirmed deletion.
+### Floating overlays
 
-Preview shows image dimensions and whether transparent pixels were detected; the checkerboard appears only behind the preview image. Choose a monitor for a new overlay, then click **Place on Screen** and confirm. Canceling the preview creates no overlay. By default, each placement creates a new overlay; choose an existing overlay in the preview only when you intend to replace it. **Manage overlays** lists every open window by its unique overlay ID, filename, and display. Hide or show overlays independently, use **Hide all** or **Show all**, and close one or all overlays without affecting the others. Overlays are independent, always-on-top, frameless, and transparent. A newly placed overlay shows only its image. Click the image to reveal that overlay's editing controls; **Hide Controls** returns it to image-only mode without changing its settings. Clicking outside the image or switching to another window hides the controls. Control visibility is independent for each overlay. Drag the image or its compact handle to move it; drag a corner handle to resize. Aspect ratio is maintained by default; **Stretch** enables free stretching. Each overlay has its own 10–100% opacity, clockwise/counterclockwise rotation, movement lock, click-through, stretch, and size settings. Use **Reset size**, **Reset rotation**, and **Reset opacity** independently, or **Reset all**. Focus a corner resize handle and press an arrow key to resize in 10-pixel steps. Click-through hides the editing controls while mouse input passes through; use the configured global click-through shortcut to disable it and restore controls, or turn it off for that specific overlay in **Manage overlays**.
+- Independent transparent frameless `BrowserWindow` for each placed asset.
+- Stable UUID-based overlay identity.
+- Always on top.
+- Dragging and corner resizing.
+- Optional free-stretch mode.
+- 10–100% opacity.
+- Clockwise and counterclockwise 90-degree rotation.
+- Movement lock.
+- Click-through with a global recovery shortcut.
+- Hide Controls mode.
+- Reset size, reset rotation, reset opacity, and reset all.
+- Independent hide/show/close.
+- Hide All, Show All, Close All, Reset Layout, and Restore Previous Session.
+- Replace an existing overlay instead of opening a duplicate.
+- Adaptive monitor-aware control-panel placement.
 
-The **Recently used** row remembers the last 12 opened images across restarts. Click a star on an asset to save it as a favorite, then use the **Favorites** filter to find it quickly. Favorites are saved across restarts.
+### Application
 
-Overlay bounds and settings are saved in Electron's user-data folder and restored when FloatView starts. Coordinates use Electron screen-coordinate device-independent pixels; display IDs, labels, work areas, and scale factors are recorded for recovery. If a display is disconnected or its work area changes, overlays are brought back into a connected display's work area. In **Manage overlays**, **Reset layout** arranges active overlays on the primary display and **Restore previous session** replaces the current overlays with the last saved non-empty session.
+- Dark, compact, professional desktop UI.
+- Configurable global shortcuts.
+- Quick switching between library assets.
+- System tray controls.
+- Persistent settings and overlay session.
+- Monitor disconnection and out-of-bounds recovery.
+- Windows Start Menu and desktop shortcuts.
+- Per-user NSIS installer.
 
-## Keyboard shortcuts
+## User interface guide
 
-Global shortcuts work while another application is active. On Windows, `CommandOrControl` is displayed and handled as `Ctrl`.
+### Main window
 
-| Action | Default shortcut | Other choices in Settings | Notes |
+The main window is called the quick selector. Its layout consists of:
+
+1. **Top bar**
+   - FloatView brand.
+   - Current shortcut hint.
+   - **Settings** button.
+   - Ready status indicator.
+2. **Page heading**
+   - Workspace label.
+   - “Image library” title.
+   - Subtitle.
+   - **Import images** button.
+3. **Library toolbar**
+   - Current collection title and count.
+   - Supported file-format hint.
+4. **Source tabs**
+   - **Built-in assets**.
+   - **My images**.
+5. **Library filters**
+   - Search field.
+   - Category filter.
+   - Sorting control.
+   - Favorites checkbox.
+6. **Recently used**
+   - Compact recent asset cards for quick preview and placement.
+7. **Manage overlays**
+   - Active-overlay count.
+   - Hide All.
+   - Show All.
+   - Reset Layout.
+   - Restore Previous Session.
+   - Close All.
+   - One row per active overlay with Hide/Show, Click-through, and Close actions.
+8. **Personal tools**
+   - Import category field.
+   - Manage categories button.
+   - These tools appear for My images.
+9. **Image grid**
+   - Thumbnail card per asset.
+   - Asset name, category, favorite star, preview/open action, and personal edit/replace/delete actions.
+10. **Footer**
+    - Local-storage notice.
+    - Current global selector shortcut.
+
+The main window uses dark gradients, restrained purple/blue accent colors, thin borders, rounded cards, compact typography, and hover/focus states. It is not a browser-based presentation; it is the Electron selector window.
+
+### Preview dialog
+
+Selecting or activating an image opens a preview dialog. It contains:
+
+- Asset name and category.
+- A large checkerboard preview frame.
+- Pixel dimensions.
+- Transparency status.
+- Placement target:
+  - Create a new overlay.
+  - Replace a selected active overlay.
+- Monitor selection.
+- **Cancel**.
+- **Place on Screen**.
+
+Preview cancellation does not create an overlay. Clicking **Place on Screen** opens a second confirmation dialog. The overlay is created only after the confirmation is accepted.
+
+The placement confirmation describes the selected asset and, for replacements, the existing overlay ID and filename.
+
+### Settings dialog
+
+The Settings dialog contains global shortcut selectors and quick-switch enablement.
+
+- Show or hide selector.
+- Next image.
+- Previous image.
+- Toggle click-through.
+- Enable/disable next/previous shortcuts.
+- Conflict status.
+
+The application behavior section explains that FloatView remains available from the tray and that personal data is persistent.
+
+### Category manager
+
+The category manager allows:
+
+- Creating a category.
+- Renaming a category.
+- Deleting a category.
+- Viewing category entries.
+
+Deleting a category moves its personal images to **Uncategorized**; it does not delete the images.
+
+### Asset editor
+
+Personal assets can be renamed and moved to a personal category in the asset editor. Built-in assets cannot be renamed or recategorized through this interface.
+
+### Overlay editing UI
+
+The normal state of a floating overlay is intentionally minimal:
+
+- Only the image is visible.
+- No control panel.
+- No title.
+- No filename.
+- No selection border.
+- No resize handles.
+- No visible toolbar.
+- No control window intercepting mouse input.
+
+Clicking the image reveals controls for that overlay only. The controls appear outside the image frame:
+
+- **FLOATVIEW** heading and image filename.
+- Opacity slider, shown from 10% to 100%.
+- Clockwise and counterclockwise 90-degree rotation.
+- Lock/Unlock.
+- Stretch/Free stretch.
+- Click-through.
+- Reset size.
+- Reset rotation.
+- Reset opacity.
+- Reset all.
+- Hide Controls.
+- Close.
+- Recovery help text.
+
+The panel is positioned to the right by default. It falls back to the left, then above or below, and is kept inside the available work area of the image’s display. The panel moves when the image moves or resizes and does not cover the image.
+
+Four small corner handles appear on selection. They provide mouse and keyboard resizing.
+
+Clicking outside the overlay, losing the overlay window focus, or clicking **Hide Controls** removes the panel and selection frame completely. Click the image again to show it.
+
+## Keyboard and mouse controls
+
+### Global shortcuts
+
+On Windows, `CommandOrControl` means `Ctrl`.
+
+| Action | Default | Alternatives | Behavior |
 | --- | --- | --- | --- |
-| Show/hide the selector | `Ctrl+Shift+Space` | `Ctrl+Alt+Space`; `Ctrl+Shift+F10` | Remains enabled globally. |
-| Switch the active overlay to the next library image | `Ctrl+Shift+Right` | `Ctrl+Alt+Right`; `Ctrl+Shift+PageDown` | Quick switching can be disabled in Settings. It changes the active overlay rather than opening a duplicate. |
-| Switch the active overlay to the previous library image | `Ctrl+Shift+Left` | `Ctrl+Alt+Left`; `Ctrl+Shift+PageUp` | Quick switching can be disabled in Settings. |
-| Toggle click-through on the active overlay | `Ctrl+Shift+Alt+I` | `Ctrl+Shift+F11`; `Ctrl+Alt+Shift+F10` | Recovery shortcut when the overlay ignores mouse input. |
+| Show/hide selector | `Ctrl+Shift+Space` | `Ctrl+Alt+Space`, `Ctrl+Shift+F10` | Works when another application is active. |
+| Next image | `Ctrl+Shift+Right` | `Ctrl+Alt+Right`, `Ctrl+Shift+PageDown` | Switches the active overlay’s asset. |
+| Previous image | `Ctrl+Shift+Left` | `Ctrl+Alt+Left`, `Ctrl+Shift+PageUp` | Switches the active overlay’s asset. |
+| Toggle click-through | `Ctrl+Shift+Alt+I` | `Ctrl+Shift+F11`, `Ctrl+Alt+Shift+F10` | Reliable recovery control for an overlay accepting no direct mouse input. |
 
-Shortcut assignments are configurable in **Settings**. Enabled actions must use distinct combinations. If Windows or another application already owns a combination, FloatView reports the conflict and restores the previous working shortcuts.
+Quick switching is disabled independently through Settings if required.
 
-| In-app keyboard action | Key |
+### Selector keyboard navigation
+
+| Key | Action |
 | --- | --- |
-| Move selection across the thumbnail grid | `ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown` |
-| Select the first or last thumbnail | `Home`, `End` |
-| Preview the selected asset | `Enter` |
-| Cancel/back out of a dialog, or hide the selector when no dialog is open | `Escape` |
-| Resize a focused floating-window corner handle | `ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown` (10-pixel steps) |
+| Arrow Left | Move selection left |
+| Arrow Right | Move selection right |
+| Arrow Up | Move selection up by a grid row |
+| Arrow Down | Move selection down by a grid row |
+| Home | Select the first asset |
+| End | Select the last asset |
+| Enter | Open the selected asset preview |
+| Escape | Close the selector when no dialog is open; cancel or back out of an open dialog first |
 
-When browsing the asset grid, arrow keys move the selected thumbnail; `Home` and `End` jump to the first and last thumbnail. `Enter` previews the focused asset. `Escape` cancels or returns from an open preview/confirmation/settings dialog; when no dialog is open, it hides the selector. Closing the main window also hides FloatView; use the tray icon or selector shortcut to show it again. The tray menu can show/hide overlays, reset their layout, and quit FloatView.
+Arrow-key movement uses the number of thumbnail columns visible in the grid. A focused thumbnail has an accent selection outline.
 
-## Architecture and security
+### Overlay mouse controls
 
-Electron main-process code and window lifecycle/IPC handlers are in `main.js`; `preload.js` exposes only the narrow `window.floatView` API used by the renderer; selector and overlay UI code is under `renderer/`. Electron windows use `contextIsolation: true`, `nodeIntegration: false`, and sandboxing. IPC handlers validate their sender and inputs; external navigation and pop-up windows are blocked. The renderer does not receive unrestricted Node.js or filesystem APIs.
+- Click the image: show controls for that overlay.
+- Drag the image: move the overlay.
+- Drag a corner handle: resize.
+- Open a corner handle in keyboard focus: arrow keys resize in 10-pixel steps.
+- Lock: prevent moving.
+- Stretch: allow each dimension to stretch independently.
+- Hide Controls: remove panel and selection decorations without changing settings.
+- Close: close only that overlay.
 
-## Manual validation
+### Dialog keyboard behavior
 
-1. **Selector and confirmation:** open FloatView and confirm no overlay is created automatically. Click an asset card and verify the preview shows the image on a checkerboard. Cancel and verify no overlay appears. Reopen the preview, click **Place on Screen**, cancel the confirmation, and verify no overlay appears. Confirm placement and verify an overlay is created.
-2. **Manifest and categories:** confirm the built-in selector offers Logos, Watermarks, Icons, and Graphics. Add a test SVG and manifest entry, restart the app, and verify it is available offline in its category.
-3. **Alpha transparency:** create or choose a PNG with a transparent center and opaque colored pixels around it. Verify the preview checkerboard is visible only in the preview, then place the PNG over a desktop window with distinct content and confirm the hole reveals that content (not a checkerboard, black, or white fill). Repeat with an alpha WEBP when available. JPEG should appear as an ordinary opaque rectangle.
-4. **Import and persistence:** click **My images**, set an import category, then use **Import images** to select multiple supported formats. Confirm filenames, previews, category filtering, and search. Quit from the tray and restart with `npm start`; confirm the personal images and recent images remain available.
-5. **Clean controls and independent overlays:** place at least four different transparent PNG logos. Confirm each starts image-only, click one image to reveal only its controls, and use **Hide Controls** to hide the controls and resize handles without changing its appearance or position. Click the image again to restore controls; click outside the image or switch windows and confirm they hide. Repeat on another overlay and confirm each overlay's controls/settings are independent. Move each image and resize from each corner; verify the image stays proportional by default, then enable **Stretch** and test free resizing. Hide and show one overlay, then use **Hide all** and **Show all**. Change opacity or rotation on one overlay and confirm the others are unaffected.
-6. **Replacement and recents:** select an existing overlay in the preview's placement target, confirm replacement, and confirm the existing overlay changes without creating another window. Open several assets and confirm the **Recently used** row updates and persists after restart.
-7. **Opacity, rotation, and click-through:** set opacity to 50% and confirm transparent PNG areas still reveal the desktop. Rotate clockwise and counterclockwise, then resize and confirm the image remains undistorted. Enable click-through and test that clicks pass to the application underneath and controls disappear; use the configured recovery shortcut (default `Ctrl+Shift+Alt+I`) to disable click-through and restore controls, or use the per-overlay control in **Manage overlays**.
-8. **Favorites and keyboard navigation:** star an asset, restart FloatView, and confirm the favorite remains set. Filter to favorites. Focus a thumbnail and use the arrow keys and **Enter** to open its preview; cancel it, then use **Escape** to hide the selector.
-9. **Global shortcuts and settings:** while another application is active, test the default shortcuts in the table above, including the click-through recovery shortcut. Confirm next/previous replace the active overlay image without adding a window. In **Settings**, try each listed alternate combination, disable/re-enable quick switching, restart FloatView, and verify settings persist. To test conflict handling, assign a combination already registered by another application and confirm FloatView reports the conflict and retains the prior configuration. Check the terminal and renderer DevTools consoles for errors.
-10. **Display persistence:** place overlays on displays with different resolutions and scaling, then quit FloatView and restart it. Confirm each overlay's position, size, visibility, image, opacity, rotation, lock, click-through, and stretch mode are restored. Change display resolution or scaling, disconnect the monitor holding an overlay, and verify the overlay returns within the remaining display work area. Test **Reset layout** and **Restore previous session**. Automated tests mock display geometry; physical multi-monitor behavior still requires manual Windows validation.
-11. **Asset management:** create, rename, and delete a custom category; verify images in a deleted category move to Uncategorized. Rename, replace, and delete a personal image and confirm the library updates after restart. Sort by each available option, toggle favorites, and verify search and recently used results. In preview, check pixel dimensions, transparency status, and placement on each connected monitor. Test category dialogs and settings with keyboard focus and at a narrower window size.
-12. **Windows release:** run `npm run dist:win`, then verify the installer and `dist/win-unpacked/resources/assets/built-in/manifest.json` exist and every manifest asset is present. In a Windows 10/11 test environment, install the unsigned installer only if you trust the build source; verify the Start Menu shortcut, tray, every global shortcut while another app is active, transparent overlays, and multiple monitors. Install an update over the existing installation and confirm the personal library remains. Uninstall and verify the user-data folder remains. These installation, tray, shortcut, and physical-display checks are not covered by the automated suite and remain outstanding for this release.
+Native `<dialog>` elements provide modal focus behavior. `Escape` is also handled by the selector when no preview, confirmation, settings, category, or asset-edit dialog is open.
+
+## Built-in asset library
+
+Built-in assets are stored in `assets/built-in` and are offline resources. The manifest is `assets/built-in/manifest.json`.
+
+The current manifest is organized into:
+
+- Logos
+- Watermarks
+- Icons
+- Graphics
+
+Current assets:
+
+| ID | Name | Category | Asset |
+| --- | --- | --- | --- |
+| `builtin:logo-aurora` | Aurora | Logos | `logos/aurora.svg` |
+| `builtin:logo-orbit` | Orbit | Logos | `logos/orbit.svg` |
+| `builtin:watermark-floatview` | FloatView watermark | Watermarks | `watermarks/floatview.svg` |
+| `builtin:icon-compass` | Compass | Icons | `icons/compass.svg` |
+| `builtin:abstract-prism` | Prism | Graphics | `graphics/prism.svg` |
+
+## Personal asset library
+
+Personal image imports are copied into Electron’s application data directory, not into the installation directory.
+
+Supported formats:
+
+- PNG
+- JPG
+- JPEG
+- WEBP
+- GIF
+- BMP
+
+Images may be imported in a batch. Invalid or unsupported entries are reported individually where possible.
+
+Personal assets support:
+
+- Custom categories.
+- Rename.
+- Category move.
+- Replacement of file contents while preserving the stable asset ID.
+- Deletion with confirmation.
+- Favorites.
+- Search.
+- Sorting.
+- Recently used tracking.
+
+Deleting a personal image:
+
+1. Requires confirmation.
+2. Removes the library record.
+3. Removes it from favorites and recent tracking.
+4. Closes active overlays that use the asset.
+5. Attempts to delete the copied persistent file.
+
+## Floating overlays
+
+Each placed asset receives a random UUID independent of its filename or asset ID. Overlays remain independent even if they contain the same asset.
+
+Opening another asset does not replace an existing overlay unless the selector’s **Placement target** explicitly chooses an existing overlay.
+
+An active overlay stores:
+
+- Unique overlay ID.
+- Selected asset ID.
+- Position.
+- Width and height.
+- Opacity.
+- Rotation.
+- Locked state.
+- Click-through state.
+- Free-stretch state.
+- Visibility.
+- Display ID and label.
+- Display scale factor.
+- Display work area.
+
+The main application records and restores these values through the overlay session files.
+
+## Transparency and image rendering
+
+Floating overlay windows use:
+
+- `transparent: true`.
+- `backgroundColor: '#00000000'`.
+- `frame: false`.
+- No permanent CSS background behind the image.
+- `object-fit: contain` by default.
+- `object-fit: fill` for free-stretch mode.
+- Alpha-preserving source loading and serving.
+
+No checkerboard is added to floating overlays. The checkerboard exists only in the preview dialog. Transparent pixels reveal the desktop or application behind the overlay window.
+
+JPEG files remain opaque as expected. PNG and supported WEBP alpha should remain transparent. GIF and BMP behavior follows Electron/browser decoding support.
+
+When click-through is enabled, Electron uses `setIgnoreMouseEvents(true, { forward: true })`. Transparent portions do not need to contain a visible control panel to accept input. Controls are hidden and the window is collapsed to the image bounds before mouse input is passed through.
+
+## Multiple monitors and persistence
+
+Overlay persistence distinguishes the image frame from a temporarily expanded control-window frame.
+
+When controls are hidden, the BrowserWindow bounds equal the persisted image bounds. When controls are shown, the window expands to include the outside control panel. The persisted session is tied to the image bounds rather than the expanded window bounds.
+
+Display information includes:
+
+- Display ID.
+- Display label.
+- Work area.
+- Scale factor.
+- Image bounds.
+
+On display changes:
+
+1. The app listens for display-added, display-removed, and display-metrics-changed events.
+2. It matches the overlay to a known display using ID or label.
+3. It falls back to display geometry matching and the nearest display.
+4. It clamps the image inside a connected display work area.
+5. It recalculates the outside control-panel placement.
+
+The control panel placement algorithm:
+
+1. Try to the right of the image.
+2. Try to the left.
+3. Try above.
+4. Try below.
+5. Clamp the final panel rectangle inside the work area.
+
+This prevents panel coordinates from becoming unrelated to the image frame. It is recalculated for movement, resizing, rotation, display changes, and panel-size changes.
+
+Reset Layout moves active overlays onto the primary display. Restore Previous Session replaces current overlays with the last non-empty saved session.
+
+## System tray
+
+Closing or hiding the main window does not quit FloatView. The tray menu provides:
+
+- Show selector.
+- Hide selector.
+- Show all overlays.
+- Hide all overlays.
+- Reset overlay layout.
+- Quit FloatView.
+
+FloatView also keeps an application instance lock. A second application launch asks the existing instance to show the selector instead of starting a second instance.
+
+## Architecture
+
+### Main process
+
+`main.js` owns:
+
+- Application startup and shutdown.
+- Main selector window.
+- Overlay BrowserWindows.
+- Built-in manifest loading.
+- Personal library loading.
+- File imports and copies.
+- Category management.
+- Asset favorites and recent assets.
+- Shortcuts.
+- Tray.
+- Display tracking.
+- Overlay session persistence.
+- IPC handlers.
+- Navigation guards.
+- Custom `floatview://` protocol.
+
+### Preload bridge
+
+`preload.js` uses `contextBridge` and `ipcRenderer`.
+
+It exposes a narrow `window.floatView` API only. It does not expose:
+
+- `require`.
+- Electron modules.
+- Node.js modules.
+- The general filesystem.
+- Arbitrary shell commands.
+- Generic IPC send/invoke access.
+
+### Renderer processes
+
+`renderer/index.html`, `renderer/styles.css`, and `renderer/app.js` implement the main selector.
+
+`renderer/floating.html`, `renderer/floating.css`, and `renderer/floating.js` implement each floating overlay.
+
+The selector and overlay renderer do not receive Node.js access.
+
+### BrowserWindow policy
+
+Both application window types use:
+
+```text
+contextIsolation: true
+nodeIntegration: false
+sandbox: true
+```
+
+The floating overlays use transparent, frameless, always-on-top BrowserWindows.
+
+### IPC validation
+
+IPC handlers validate:
+
+- Sender identity for privileged selector operations.
+- Sender identity for overlay operations.
+- Overlay IDs.
+- Category names.
+- Filename names and extensions.
+- Asset IDs.
+- Shortcut structures.
+- Numeric opacity and rotation values.
+- Boolean settings.
+- Overlay bounds and minimum/maximum dimensions.
+- Control-panel dimensions.
+
+External navigation and pop-up windows are blocked.
+
+## Security
+
+Implemented Electron security controls include:
+
+- Context isolation enabled.
+- Node integration disabled.
+- Sandbox enabled.
+- Privileged operations limited to named IPC handlers.
+- Main-window IPC operations require the selector webContents.
+- Overlay IPC operations require the sender matching an active overlay.
+- External navigation blocked.
+- Pop-ups denied.
+- Custom protocol handling for image resources.
+- Stable resource paths for personal images and built-in assets.
+- No unrestricted renderer filesystem API.
+- Filename and category validation.
+- Imported file extensions restricted to supported formats.
+
+The preload bridge is the only bridge between renderer code and main-process operations.
+
+## Project files
+
+| Path | Purpose |
+| --- | --- |
+| `main.js` | Electron main process, windows, IPC, library, tray, shortcuts, persistence, displays |
+| `preload.js` | Secure contextBridge API |
+| `package.json` | npm scripts and electron-builder NSIS configuration |
+| `renderer/index.html` | Main quick-selector UI |
+| `renderer/styles.css` | Main dark desktop UI styles |
+| `renderer/app.js` | Selector state and interactions |
+| `renderer/floating.html` | Floating overlay markup |
+| `renderer/floating.css` | Image-only and control-panel styles |
+| `renderer/floating.js` | Drag, resize, controls, and overlay layout behavior |
+| `assets/built-in/manifest.json` | Built-in asset categories and file paths |
+| `assets/built-in/logos/` | Bundled logo assets |
+| `assets/built-in/watermarks/` | Bundled watermark assets |
+| `assets/built-in/icons/` | Bundled icon assets |
+| `assets/built-in/graphics/` | Bundled graphic assets |
+| `build/icon.ico` | Application and Windows installer icon |
+| `test/selector-workflow.js` | Preview and confirmation workflow tests |
+| `test/overlay-smoke.js` | Overlay, persistence, transparency, shortcut, and display integration tests |
+| `test/floating-controls.js` | Floating control visibility and interaction tests |
+
+## Data locations
+
+Development and installed personal data is stored under Electron's per-user `userData` directory.
+
+Typical Windows location:
+
+```text
+%APPDATA%\FloatView\
+```
+
+The exact location is determined by Electron’s `app.getPath('userData')`.
+
+Personal data includes:
+
+- `images/` for copied personal assets.
+- `library.json`.
+- `personal-categories.json`.
+- `recent-images.json`.
+- `favorite-images.json`.
+- `settings.json`.
+- `overlay-session.json`.
+- `previous-overlay-session.json`.
+
+Personal data is not placed inside `C:\Program Files` or the installer directory.
+
+## Development setup
+
+Requirements:
+
+- Windows 10 or Windows 11.
+- Node.js LTS.
+- npm.
+
+Install dependencies:
+
+```powershell
+cd C:\Users\ADMIN\Desktop\floatview
+npm install
+```
+
+Run:
+
+```powershell
+npm start
+```
+
+Run tests:
+
+```powershell
+npm test
+```
+
+Build installer:
+
+```powershell
+npm run dist:win
+```
+
+## Running and testing
+
+The automated suite uses Node’s built-in test runner.
+
+It currently covers:
+
+- Preview-before-placement behavior.
+- Confirmed placement.
+- Personal and built-in library behavior.
+- Image import and persistent copies.
+- PNG byte and alpha preservation.
+- Transparent custom-protocol serving.
+- Independent overlay IDs.
+- Independent settings.
+- Replacement.
+- Hide and close behavior.
+- Global shortcut registration and conflicts.
+- Mocked two-display geometry.
+- Disconnected-display recovery.
+- Session restoration.
+- Control visibility.
+- Hide Controls.
+- Outside-click hiding.
+- Dragging and resizing.
+- Proportional and free-stretch resize behavior.
+- Image-only state.
+- Right, left, above, and below control-panel placement.
+- Image-frame versus expanded-window bounds.
+
+No automated test should claim live Windows compositor behavior unless it has been performed on Windows.
+
+## Windows installer
+
+electron-builder creates a per-user NSIS x64 installer.
+
+`package.json` configures:
+
+- Product: FloatView.
+- Architecture: x64.
+- Target: NSIS.
+- Start Menu shortcut.
+- Desktop shortcut.
+- User-selectable installation directory.
+- Per-user installation.
+- App ID `com.floatview.desktop`.
+- Built-in assets copied outside `app.asar`.
+- Installer icon from `build/icon.ico`.
+- `deleteAppDataOnUninstall: false`.
+
+Updates and normal uninstall behavior are not configured to remove Electron userData. Personal images and settings remain unless the user manually removes them.
+
+## Release status
+
+The Windows x64 installer was built successfully using:
+
+- Electron 45.5.0.
+- electron-builder 26.18.0.
+- Windows packaging target NSIS.
+
+Installer:
+
+```text
+dist/FloatView-Setup-1.0.0-x64.exe
+```
+
+Absolute path:
+
+```text
+C:\Users\ADMIN\Desktop\floatview\dist\FloatView-Setup-1.0.0-x64.exe
+```
+
+Current output size:
+
+```text
+121,508,886 bytes
+```
+
+SHA-256:
+
+```text
+0DF1BB9BE77CB0EA946554E17C1491763C402F2D4A6C661144585DE06316B193
+```
+
+The installer is unsigned because no code-signing certificate was configured. Windows may show an unverified-publisher or SmartScreen warning.
+
+## Development history and problems solved
+
+### Batch 1–2: Image library and quick selection
+
+Batch 1 established the import, persistent copy, thumbnail, and initial floating-window behavior.
+
+Batch 2 added built-in/My Assets separation, preview selection, recent assets, favorites, search, keyboard navigation, configurable shortcuts, and quick switching.
+
+The implementation avoids automatic overlay placement. A click opens a preview, and a separate confirmation opens the overlay.
+
+### Batch 3: Multiple overlays
+
+Each placed asset needed a stable identity and an independent BrowserWindow. Filenames were not used as overlay identities. UUIDs and per-window settings now isolate overlays.
+
+The Manage overlays interface was added for independent hide/show, click-through, close, hide all, show all, reset layout, and previous-session restore.
+
+### Batch 4: Advanced controls
+
+Advanced controls were added for:
+
+- 10–100% opacity.
+- 90-degree rotation.
+- Movement lock.
+- Free stretch.
+- Click-through.
+- Reset actions.
+- Corner resize handles.
+- Keyboard resize.
+
+Opacity applies at the image element level and does not replace or erase PNG alpha.
+
+### Batch 5: Display management
+
+Display IDs, labels, work areas, scale factors, positions, and bounds were added to session persistence. Reconciliation handles display removal and changed work areas.
+
+### Batch 6: Asset management and UI polish
+
+Custom categories, favorites, recents, sorting, rename, replace, delete, preview metadata, settings, tray controls, loading states, empty states, error states, and dialog-based asset management were added.
+
+### Batch 7: Windows packaging
+
+electron-builder and NSIS were configured. Built-in assets are included as packaged resources outside `app.asar`. Personal images remain in the userData directory.
+
+### Problem: Stale installer did not contain the latest overlay controls
+
+The source was updated to hide overlay controls, but the existing installer had been built before the strict image-only behavior and outside-frame layout changes.
+
+Resolution: rebuild using `npm run dist:win` after source changes and verify the new executable/package output exists. This README documents the rebuilt installer and hash.
+
+### Problem: Controls remained visible or looked faded
+
+The first control implementation hid controls visually but left part of the panel or window in a way that could interfere with the desktop.
+
+Resolution:
+
+- Added `display: none !important` for hidden controls.
+- Added `visibility: hidden`.
+- Added `pointer-events: none`.
+- Added `aria-hidden="true"`.
+- Added `inert` for the hidden panel.
+- Hid and unhid all resize handles together.
+- Collapsed the overlay BrowserWindow to image bounds.
+
+Controls are not solved by lowering opacity. The hidden state is now a real visibility and interaction state.
+
+### Problem: Panel was inside or above the image frame
+
+The original overlay window used the image bounds for the complete window. The panel was laid inside that frame, at the top/right.
+
+Resolution:
+
+- Kept separate image-frame bounds and actual window bounds.
+- Added a main-process layout calculation.
+- Added a panel-size IPC request.
+- Expanded the transparent window to a union rectangle only while controls are visible.
+- Positioned the image stage inside the expanded window.
+- Stored persisted bounds as image-frame bounds.
+- Collapsed the window back to image bounds on hide.
+
+### Problem: Panel positioning was not monitor-aware
+
+Screen placement cannot assume that every monitor is the same size or starts at `(0,0)`. Negative or offset monitor coordinates must be supported.
+
+Resolution:
+
+- Added Electron `screen` work-area calculations.
+- Used display matching and nearest-display recovery.
+- Applied right/left/above/below placement.
+- Clamped panel coordinates to the selected display work area.
+- Added regression mocks for a primary 1920×1080 display and a secondary 1080×1920 display with negative Y and scale-factor 1.5.
+
+### Problem: Moving or resizing an expanded window changed the wrong bounds
+
+Native BrowserWindow bounds represented the union of image and panel while controls were visible. Saving those bounds would corrupt image position persistence.
+
+Resolution:
+
+- Added `overlay.imageBounds`.
+- IPC `overlay:get-bounds` and `overlay:set-bounds` operate on image bounds.
+- Session serialization reads `overlay.imageBounds`.
+- Layout expansion updates only the actual Electron window bounds.
+- Display reconciliation recalculates from image bounds.
+
+### Problem: Click-through could make an overlay unrecoverable
+
+Applying `setIgnoreMouseEvents(true)` can prevent direct interaction with the overlay.
+
+Resolution:
+
+- Added a global toggle-click-through shortcut.
+- Added click-through recovery in the Manage overlays interface.
+- Hide controls automatically before click-through is enabled.
+- Keep the overlay lock and setting state independent.
+
+### Problem: Native drag/resize could conflict with controls
+
+The renderer previously needed reliable custom pointer movement and resize behavior.
+
+Resolution:
+
+- Pointer handling uses Electron IPC for validated bounds updates.
+- Four independent corner handles are used.
+- `will-move` rejects movement when locked.
+- Keyboard resize is implemented for accessibility.
+- Free-stretch and proportional resize are handled separately.
+
+### Problem: Hidden controls could remain in the Electron window
+
+Setting CSS opacity or panel opacity to zero was insufficient because a hidden browser rectangle could still intercept input or appear due to compositor effects.
+
+Resolution:
+
+- `hidden`, `inert`, `aria-hidden`, `display`, `visibility`, and `pointer-events` are all used.
+- The BrowserWindow is collapsed to the image bounds.
+- The control panel remains physically absent in the normal image-only state.
+
+### Problem: Several overlays needed independent control selection
+
+Showing controls in a shared or separate global window could affect every image.
+
+Resolution:
+
+- Controls remain inside each overlay’s own renderer and BrowserWindow.
+- Each renderer owns its own visibility state.
+- The main process owns independent overlay IDs and settings.
+- The control layout IPC is sender-specific.
+
+### Problem: Shortcut conflicts
+
+Global shortcuts can already belong to Windows or other applications.
+
+Resolution:
+
+- FloatView validates enabled shortcut assignments.
+- Electron reports failed registrations.
+- Conflicting shortcuts are listed in Settings.
+- Failed updates restore the previous registration set.
+
+### Problem: Packaging and resource resolution
+
+Builtin asset resources must not rely on a source path or internet connection after installation.
+
+Resolution:
+
+- Added `assets` as an electron-builder extraResource.
+- Manifest resolution is aware of packaged `resourcesPath`.
+- The personal image protocol remains separate from the built-in protocol path.
+- NSIS keeps personal data outside the installation directory.
+
+### Problem: Preview opening was confused with placement
+
+Clicking an asset could accidentally place it immediately.
+
+Resolution:
+
+- Asset clicks open preview only.
+- Preview **Place on Screen** opens a confirmation dialog.
+- Only confirmation invokes new-window or replace IPC.
+- Canceling every preview/confirmation stage creates no overlay.
+
+### Problem: Cross-realm test objects caused strict assertion failures
+
+The Electron smoke test runs `main.js` inside a VM context. Objects returned from IPC can have a different JavaScript realm/prototype, so strict deep equality can report “Values have the same structure but are not reference-equal.”
+
+Resolution:
+
+- Test assertions use JSON/plain-object conversion where appropriate.
+- Mock objects remain explicit.
+- Package smoke tests compare values instead of relying on cross-realm prototype identity.
+
+### Problem: Test-created temporary directories could disappear during scheduled writes
+
+An overlay session save could run after a test cleaned its temporary directory. This could produce `ENOENT` for the `.tmp` session file.
+
+Resolution:
+
+- Tests wait for persistence writes before cleanup.
+- Session persistence remains atomic and asynchronous.
+- `saveOverlaySession` is serialized through `overlaySavePromise`.
+- Failures are logged rather than silently changing user settings.
+
+## Testing status
+
+### Automated tests passed
+
+Final local automated run:
+
+```text
+npm test
+3 passed, 0 failed
+```
+
+The suite includes:
+
+- `test/selector-workflow.js`
+- `test/overlay-smoke.js`
+- `test/floating-controls.js`
+
+Passing coverage includes:
+
+- Library and preview workflow.
+- PNG imports and transparent pixels.
+- Alpha custom-protocol response.
+- Four independent sample overlays.
+- Stable UUID IDs.
+- Independent settings.
+- Hotkey registration.
+- Shortcut conflict rollback.
+- Two-display mock.
+- External navigation blocking.
+- Expanded and collapsed control layout.
+- Right/left/above/below control placement.
+- Image-frame session bounds.
+- Control hiding and independent renderer behavior.
+
+### Syntax checks passed
+
+JavaScript syntax checks were run for:
+
+- `main.js`.
+- `preload.js`.
+- `renderer/floating.js`.
+- `test/overlay-smoke.js`.
+- `test/floating-controls.js`.
+
+### Installer build passed
+
+The Windows x64 NSIS installer built successfully. The package output and executable hash were verified.
+
+### Not yet live-tested
+
+The following remain manual Windows validation tasks unless specifically tested on a Windows desktop:
+
+- Installing/uninstalling the installer.
+- Windows SmartScreen behavior.
+- Tray interaction.
+- Real global shortcuts outside another app.
+- Real transparent compositor behavior.
+- Physical monitor movement.
+- Mixed-resolution display scaling.
+- Monitor unplugging during an active overlay session.
+- Corner dragging by mouse on Windows.
+- Display work-area edge behavior.
+- Live click-through recovery.
+
+The previous packaged-app smoke attempt did not produce a visible FloatView window in the desktop inventory. It was not treated as live desktop verification.
+
+## Known limitations
+
+1. The installer is unsigned.
+2. Windows may show publisher/SmartScreen warnings.
+3. Physical tray, shortcut, multi-monitor, transparency, and click-through behavior needs live Windows testing.
+4. Installing the app has not replaced an application installed through a separate test environment.
+5. Add/development asset support requires updating the source manifest and assets folder and rebuilding.
+6. Some image format behavior depends on Electron/Chromium decoding support.
+7. GIF animation behavior is not specially managed by the overlay control implementation.
+8. Global shortcut conflict resolution depends on Windows and other application registrations.
+9. Click-through can hide direct controls; the global recovery shortcut or Manage overlays row is required to regain control.
+10. Real monitor geometry and DPI behavior can differ from mocked tests.
+11. The app uses a compact desktop UI and may require further responsive adjustments on very small windows.
+
+## Manual validation checklist
+
+### Basic startup
+
+1. Run `npm start`.
+2. Confirm the selector opens.
+3. Confirm no overlay is placed automatically.
+4. Confirm the tray icon appears.
+5. Close the selector and confirm FloatView stays running in the tray.
+
+### Import and library
+
+1. Open My images.
+2. Enter or select an import category.
+3. Import several PNG/JPG/JPEG/WEBP/GIF/BMP files.
+4. Confirm names and categories appear.
+5. Search and filter.
+6. Sort by name, date, and recent use.
+7. Add/remove favorites.
+8. Quit and restart, confirming personal files remain.
+
+### Preview and placement
+
+1. Click a built-in asset.
+2. Confirm a preview dialog opens.
+3. Confirm no overlay is created.
+4. Cancel and confirm no overlay exists.
+5. Reopen the preview.
+6. Select a monitor.
+7. Click Place on Screen.
+8. Cancel the placement confirmation and confirm no overlay exists.
+9. Confirm placement and verify exactly one overlay is created.
+
+### Alpha transparency
+
+1. Create or select a PNG with transparent pixels and opaque pixels.
+2. Confirm the preview checkerboard appears.
+3. Place the asset over a distinct desktop/application background.
+4. Confirm transparent pixels reveal the desktop/application.
+5. Confirm no white, black, or preview checkerboard is embedded behind the image.
+6. Repeat with transparent WEBP if available.
+
+### Clean overlay controls
+
+1. Place a logo.
+2. Wait without interacting.
+3. Confirm only the logo is visible.
+4. Confirm no title, filename, control panel, border, or handles are visible.
+5. Click the image.
+6. Confirm a selection frame appears.
+7. Confirm the complete panel appears outside the frame.
+8. Confirm the panel is to the right, or a valid left/above/below fallback.
+9. Move and resize the image.
+10. Confirm the panel follows it without covering it.
+11. Click outside.
+12. Confirm the panel, frame, and handles disappear.
+13. Click the image again.
+14. Confirm the controls return.
+
+### Overlay editing
+
+1. Set opacity to 50%.
+2. Confirm transparent pixels remain transparent.
+3. Rotate clockwise and counterclockwise.
+4. Resize proportionally.
+5. Enable Stretch and test free stretching.
+6. Lock movement.
+7. Unlock movement.
+8. Reset size, rotation, opacity, and all.
+9. Click Hide Controls.
+10. Confirm settings remain unchanged.
+11. Use a corner handle with the mouse and keyboard.
+
+### Multiple overlays
+
+1. Place at least four transparent PNG logos.
+2. Confirm every window receives a unique overlay ID.
+3. Open one control panel.
+4. Confirm no other overlay shows its controls.
+5. Move, resize, hide, and close one overlay.
+6. Confirm the other overlays remain unchanged.
+7. Hide All and Show All.
+8. Close All.
+9. Replace only one selected overlay.
+
+### Click-through
+
+1. Enable click-through from the overlay or Manage overlays.
+2. Confirm controls hide.
+3. Confirm mouse input passes through transparent/overlay areas to apps underneath.
+4. Use `Ctrl+Shift+Alt+I` or the configured recovery shortcut.
+5. Confirm click-through disables and controls become available.
+6. Alternatively, disable click-through from Manage overlays.
+
+### Displays
+
+1. Place overlays on multiple monitors.
+2. Mix resolution and DPI settings.
+3. Move each overlay between monitors.
+4. Disconnect the monitor holding an overlay.
+5. Confirm the overlay returns to the remaining display work area.
+6. Change resolution or scaling.
+7. Restart FloatView.
+8. Confirm positions, image, size, and settings restore.
+9. Test Reset Layout.
+10. Test Restore Previous Session.
+
+### Shortcuts
+
+1. Focus another application.
+2. Test the default selector shortcut.
+3. Test next and previous quick switching.
+4. Confirm quick switching updates an existing active overlay instead of creating duplicates.
+5. Test the click-through recovery shortcut.
+6. Open Settings.
+7. Change each available shortcut.
+8. Test conflict behavior.
+9. Confirm failed updates restore previous working shortcuts.
+
+### Windows packaging
+
+1. Run `npm run dist:win`.
+2. Verify the installer exists.
+3. Verify app.asar exists.
+4. Verify manifest and built-in assets exist under packaged resources.
+5. Install on Windows 10/11.
+6. Verify Start Menu and desktop shortcuts.
+7. Verify tray behavior.
+8. Verify shortcuts outside the app.
+9. Verify transparency and multiple overlays.
+10. Verify monitor movement and restoration.
+11. Update the installation and confirm personal assets remain.
+12. Uninstall and confirm personal userData remains.
+
+## Troubleshooting
+
+### The selector does not open
+
+- Confirm FloatView is running in the tray.
+- Use the configured selector shortcut.
+- Double-click or use the tray menu.
+- Check Windows shortcut conflicts.
+
+### A shortcut does nothing
+
+- Open Settings.
+- Confirm quick-switch or the shortcut action is enabled.
+- Choose a different combination.
+- Check the conflict status.
+- Restart FloatView after saving a shortcut change.
+
+### I cannot click through or recover an overlay
+
+- Use the default `Ctrl+Shift+Alt+I` recovery shortcut.
+- Open the main selector.
+- Find the overlay in Manage overlays.
+- Turn off its Click-through setting.
+
+### The overlay panel covers or misses the image
+
+- Hide controls and click the image again.
+- Move or resize the image.
+- The layout should recalculate.
+- Check the display work area and monitor disconnection state.
+- If it persists, reset overlay layout.
+
+### An overlay appears outside the visible area
+
+- Disconnect/reconnect or change displays.
+- Restart FloatView.
+- Use Manage overlays → Reset layout.
+- Use Restore Previous Session if a saved session exists.
+
+### The personal library is missing
+
+- Confirm the app is using the same Windows user account.
+- Confirm Electron userData was not manually deleted.
+- Do not place personal files inside the installation directory.
+- Re-import if files were deleted or storage was cleared.
+
+### The installer reports an unverified publisher
+
+The current installer is unsigned. A warning can appear unless Windows trusts or verifies the build source. The project requires a code-signing certificate for a signed release.
+
+### The built-in library is missing after install
+
+Verify that:
+
+- `assets/built-in/manifest.json` exists in packaged resources.
+- Manifest IDs are unique.
+- Relative paths match existing files.
+- The app was rebuilt after adding assets.
+
+### Tests fail with temporary-file errors
+
+Use the project directory and run:
+
+```powershell
+npm test
+```
+
+If a test VM cleans a userData directory while a delayed session-save timer is active, wait for test completion or rerun after process cleanup. The application uses atomic JSON writes and serialized session-save writes.
+
+## Maintaining built-in assets
+
+1. Place the asset in the appropriate folder under `assets/built-in`.
+2. Add a manifest entry in `assets/built-in/manifest.json`.
+3. Use a unique ID with a stable built-in prefix, for example `builtin:logo-company`.
+4. Use a human-readable name.
+5. Use one of `Logos`, `Watermarks`, `Icons`, or `Graphics`, or add the category to the manifest category list.
+6. Set `path` relative to `assets/built-in`.
+7. Rebuild the application.
+8. Test the asset through Built-in assets.
+9. Rebuild the Windows installer.
+
+Example:
+
+```json
+{
+  "id": "builtin:logo-company",
+  "name": "Company",
+  "category": "Logos",
+  "path": "logos/company.png"
+}
+```
+
+The app should continue to work offline. Adding a built-in asset does not require a personal import.

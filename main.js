@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, protocol, screen, Tray } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, protocol, screen, shell, Tray } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -49,6 +49,7 @@ const overlayWindows = new Map();
 const recentImages = [];
 const favoriteImageIds = new Set();
 let mainWindow;
+let splashWindow;
 let tray;
 let focusedOverlayId;
 let isQuitting = false;
@@ -70,6 +71,12 @@ let overlaySavePromise = Promise.resolve();
 let isSavingBeforeQuit = false;
 let isRestoringSession = false;
 let displayChangeTimer;
+let startupProgress = {
+  stage: 'Initializing FloatView',
+  status: 'Preparing your workspace',
+  progress: 5,
+  version: require('./package.json').version
+};
 
 app.setName('FloatView');
 app.setAppUserModelId('com.floatview.desktop');
@@ -80,8 +87,7 @@ if (!hasSingleInstanceLock) {
   app.on('second-instance', () => showMainWindow());
   app.whenReady().then(startApplication).catch((error) => {
     console.error('Unable to start FloatView:', error);
-    dialog.showErrorBox('FloatView failed to start', error.message);
-    app.quit();
+    showStartupError(error);
   });
 }
 
@@ -104,6 +110,8 @@ app.on('before-quit', (event) => {
 app.on('window-all-closed', () => {});
 
 async function startApplication() {
+  createSplashWindow();
+  publishStartupProgress('Initializing FloatView', 'Preparing your workspace', 8);
   const dataDirectory = app.getPath('userData');
   imageDirectory = path.join(dataDirectory, 'images');
   libraryFile = path.join(dataDirectory, 'library.json');
@@ -114,7 +122,9 @@ async function startApplication() {
   overlaySessionFile = path.join(dataDirectory, 'overlay-session.json');
   previousSessionFile = path.join(dataDirectory, 'previous-overlay-session.json');
   await fs.mkdir(imageDirectory, { recursive: true });
+  publishStartupProgress('Loading built-in assets', 'Loading the offline asset catalog', 24);
   await loadBuiltInManifest();
+  publishStartupProgress('Loading personal image library', 'Restoring your images and preferences', 42);
   await loadLibrary();
   await loadCategories();
   await loadRecents();
@@ -122,13 +132,15 @@ async function startApplication() {
   await loadSettings();
   registerImageProtocol();
   registerIpcHandlers();
+  publishStartupProgress('Restoring previous workspace', 'Loading saved overlays and positions', 64);
   await loadOverlaySession();
   await loadPreviousSession();
+  publishStartupProgress('Preparing display system', 'Checking displays and restoring overlays', 78);
   registerDisplayListeners();
   await restoreOverlayRecords([...overlaySessionRecords.values()]);
-  createMainWindow();
   createTray();
   registerGlobalShortcut();
+  createMainWindow();
 }
 
 function getBuiltInAssetPath(relativePath) {
@@ -485,6 +497,34 @@ function registerImageProtocol() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('window:open-assets-folder', (event) => {
+    assertMainWindow(event);
+    return shell.openPath(imageDirectory);
+  });
+  ipcMain.handle('window:control-selector', (event, action) => {
+    assertMainWindow(event);
+    if (action === 'minimize') {
+      mainWindow.minimize();
+      return { maximized: mainWindow.isMaximized() };
+    }
+    if (action === 'toggle-maximize') {
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      else mainWindow.maximize();
+      return { maximized: mainWindow.isMaximized() };
+    }
+    if (action === 'close') {
+      mainWindow.hide();
+      return { maximized: mainWindow.isMaximized() };
+    }
+    throw new Error('Unsupported selector window action.');
+  });
+  ipcMain.handle('startup:quit', (event) => {
+    if (!splashWindow || splashWindow.isDestroyed() || event.sender !== splashWindow.webContents) {
+      throw new Error('This operation is only available to the startup screen.');
+    }
+    app.quit();
+    return true;
+  });
   ipcMain.handle('library:list', (event) => {
     assertMainWindow(event);
     return [...imageCatalog.values()].map(toPublicImage);
@@ -602,6 +642,7 @@ function registerIpcHandlers() {
     assertMainWindow(event);
     if (typeof visible !== 'boolean') throw new Error('Overlay visibility must be enabled or disabled.');
     const overlay = getManagedOverlay(overlayId);
+    if (!visible) hideOverlayControls(overlay);
     if (visible) overlay.window.show();
     else overlay.window.hide();
     return { id: overlay.id, visible: overlay.window.isVisible() };
@@ -616,6 +657,7 @@ function registerIpcHandlers() {
     if (typeof visible !== 'boolean') throw new Error('Overlay visibility must be enabled or disabled.');
     for (const overlay of overlayWindows.values()) {
       if (overlay.window.isDestroyed()) continue;
+      if (!visible) hideOverlayControls(overlay);
       if (visible) overlay.window.show();
       else overlay.window.hide();
     }
@@ -669,7 +711,8 @@ function registerIpcHandlers() {
     return updateOverlaySetting(overlay, setting, value);
   });
   ipcMain.handle('overlay:get-bounds', (event) => {
-    return getOverlayForSender(event).window.getBounds();
+    const overlay = getOverlayForSender(event);
+    return { ...(overlay.imageBounds || overlay.window.getBounds()) };
   });
   ipcMain.handle('overlay:set-bounds', (event, bounds) => {
     const overlay = getOverlayForSender(event);
@@ -697,13 +740,46 @@ function registerIpcHandlers() {
       width: Math.round(width),
       height: Math.round(height)
     };
-    overlay.window.setBounds(nextBounds);
+    overlay.imageBounds = nextBounds;
+    const layout = applyOverlayWindowLayout(overlay);
+    notifyOverlayLayoutChanged(overlay, layout);
     handleOverlayBoundsChanged(overlay);
-    return overlay.window.getBounds();
+    return { ...overlay.imageBounds };
+  });
+  ipcMain.handle('overlay:set-controls-visible', (event, visible, panelSize) => {
+    const overlay = getOverlayForSender(event);
+    if (typeof visible !== 'boolean') throw new Error('Overlay controls visibility must be enabled or disabled.');
+    if (visible) {
+      if (!panelSize || typeof panelSize !== 'object' || Array.isArray(panelSize)) {
+        throw new Error('Overlay control panel dimensions are required.');
+      }
+      const { width, height } = panelSize;
+      if (
+        !Number.isFinite(width) ||
+        !Number.isFinite(height) ||
+        width < 100 ||
+        width > 1000 ||
+        height < 80 ||
+        height > 2000
+      ) {
+        throw new Error('Overlay control panel dimensions are outside the supported range.');
+      }
+      overlay.controlsSize = { width: Math.ceil(width), height: Math.ceil(height) };
+    }
+    overlay.controlsVisible = visible;
+    const layout = applyOverlayWindowLayout(overlay);
+    notifyOverlayLayoutChanged(overlay, layout);
+    if (!visible) scheduleOverlaySessionSave();
+    return layout;
   });
   ipcMain.handle('overlay:reset-size', (event) => {
     const overlay = getOverlayForSender(event);
-    overlay.window.setSize(overlay.defaultWidth, overlay.defaultHeight);
+    overlay.imageBounds = {
+      ...(overlay.imageBounds || overlay.window.getBounds()),
+      width: overlay.defaultWidth,
+      height: overlay.defaultHeight
+    };
+    applyOverlayWindowLayout(overlay);
     handleOverlayBoundsChanged(overlay);
   });
   ipcMain.handle('overlay:reset', (event) => {
@@ -712,7 +788,12 @@ function registerIpcHandlers() {
     overlay.rotation = 0;
     overlay.freeStretch = false;
     if (overlay.clickThrough) updateOverlaySetting(overlay, 'clickThrough', false);
-    overlay.window.setSize(overlay.defaultWidth, overlay.defaultHeight);
+    overlay.imageBounds = {
+      ...(overlay.imageBounds || overlay.window.getBounds()),
+      width: overlay.defaultWidth,
+      height: overlay.defaultHeight
+    };
+    applyOverlayWindowLayout(overlay);
     handleOverlayBoundsChanged(overlay);
   });
   ipcMain.handle('overlay:close', (event) => {
@@ -772,6 +853,13 @@ function closeManagedOverlay(overlay) {
   scheduleOverlaySessionSave();
 }
 
+function hideOverlayControls(overlay) {
+  if (!overlay.controlsVisible) return;
+  overlay.controlsVisible = false;
+  const layout = applyOverlayWindowLayout(overlay);
+  notifyOverlayLayoutChanged(overlay, layout);
+}
+
 function registerDisplayListeners() {
   screen.on('display-added', scheduleDisplayReconciliation);
   screen.on('display-removed', scheduleDisplayReconciliation);
@@ -792,12 +880,14 @@ function reconcileOverlayDisplays() {
   let displayChanged = false;
   for (const overlay of overlayWindows.values()) {
     if (overlay.window.isDestroyed()) continue;
-    const bounds = overlay.window.getBounds();
+    const bounds = overlay.imageBounds || overlay.window.getBounds();
     const storedDisplay = findDisplayForRecord(overlay, displays, bounds);
     const nextBounds = storedDisplay
       ? clampBoundsToDisplay(bounds, storedDisplay)
       : bounds;
-    if (!sameWindowBounds(bounds, nextBounds)) overlay.window.setBounds(nextBounds);
+    overlay.imageBounds = nextBounds;
+    const layout = applyOverlayWindowLayout(overlay);
+    notifyOverlayLayoutChanged(overlay, layout);
     if (updateOverlayDisplay(overlay, nextBounds)) displayChanged = true;
   }
   if (displayChanged) notifyOverlayListChanged();
@@ -853,7 +943,7 @@ function clampBoundsToDisplay(bounds, display) {
   };
 }
 
-function updateOverlayDisplay(overlay, bounds = overlay.window.getBounds()) {
+function updateOverlayDisplay(overlay, bounds = overlay.imageBounds || overlay.window.getBounds()) {
   const display = getDisplayForBounds(bounds);
   if (!display) return false;
   const previousDisplayId = overlay.displayId;
@@ -877,14 +967,171 @@ function sameWindowBounds(left, right) {
     left.height === right.height;
 }
 
+function getOverlayWindowLayout(overlay) {
+  const imageBounds = overlay.imageBounds || overlay.window.getBounds();
+  const image = { x: 0, y: 0, width: imageBounds.width, height: imageBounds.height };
+  if (!overlay.controlsVisible || !overlay.controlsSize) {
+    return {
+      controlsVisible: false,
+      placement: null,
+      windowBounds: { ...imageBounds },
+      image,
+      panel: null
+    };
+  }
+
+  const display = getDisplayForBounds(imageBounds);
+  const workArea = display && (display.workArea || display.bounds);
+  if (!workArea) {
+    return {
+      controlsVisible: false,
+      placement: null,
+      windowBounds: { ...imageBounds },
+      image,
+      panel: null
+    };
+  }
+
+  const margin = 8;
+  const gap = 12;
+  const maxWidth = Math.max(100, workArea.width - margin * 2);
+  const maxHeight = Math.max(80, workArea.height - margin * 2);
+  const panelWidth = Math.min(maxWidth, Math.max(100, overlay.controlsSize.width));
+  const panelHeight = Math.min(maxHeight, Math.max(80, overlay.controlsSize.height));
+  const rightEdge = workArea.x + workArea.width - margin;
+  const bottomEdge = workArea.y + workArea.height - margin;
+  let panelX;
+  let placement;
+
+  if (imageBounds.x + imageBounds.width + gap + panelWidth <= rightEdge) {
+    panelX = imageBounds.x + imageBounds.width + gap;
+    placement = 'right';
+  } else if (imageBounds.x - gap - panelWidth >= workArea.x + margin) {
+    panelX = imageBounds.x - gap - panelWidth;
+    placement = 'left';
+  } else {
+    const centeredX = imageBounds.x + (imageBounds.width - panelWidth) / 2;
+    const panelYAbove = imageBounds.y - gap - panelHeight;
+    const panelYBelow = imageBounds.y + imageBounds.height + gap;
+    if (panelYAbove >= workArea.y + margin) {
+      placement = 'above';
+      panelX = centeredX;
+    } else if (panelYBelow + panelHeight <= bottomEdge) {
+      placement = 'below';
+      panelX = centeredX;
+    } else {
+      const availableAbove = imageBounds.y - (workArea.y + margin);
+      const availableBelow = bottomEdge - (imageBounds.y + imageBounds.height);
+      placement = availableAbove > availableBelow ? 'above' : 'below';
+      panelX = centeredX;
+    }
+  }
+
+  const panelY = placement === 'above'
+    ? imageBounds.y - gap - panelHeight
+    : placement === 'below'
+      ? imageBounds.y + imageBounds.height + gap
+      : imageBounds.y + (imageBounds.height - panelHeight) / 2;
+  const minPanelX = workArea.x + margin;
+  const maxPanelX = Math.max(minPanelX, rightEdge - panelWidth);
+  const minPanelY = workArea.y + margin;
+  const maxPanelY = Math.max(minPanelY, bottomEdge - panelHeight);
+  const panelBounds = {
+    x: Math.round(Math.max(minPanelX, Math.min(maxPanelX, panelX))),
+    y: Math.round(Math.max(minPanelY, Math.min(maxPanelY, panelY))),
+    width: Math.round(panelWidth),
+    height: Math.round(panelHeight)
+  };
+  const left = Math.min(imageBounds.x, panelBounds.x);
+  const top = Math.min(imageBounds.y, panelBounds.y);
+  const right = Math.max(imageBounds.x + imageBounds.width, panelBounds.x + panelBounds.width);
+  const bottom = Math.max(imageBounds.y + imageBounds.height, panelBounds.y + panelBounds.height);
+  const windowBounds = {
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.round(right - left),
+    height: Math.round(bottom - top)
+  };
+
+  return {
+    controlsVisible: true,
+    placement,
+    windowBounds,
+    image: {
+      x: Math.round(imageBounds.x - left),
+      y: Math.round(imageBounds.y - top),
+      width: imageBounds.width,
+      height: imageBounds.height
+    },
+    panel: {
+      x: Math.round(panelBounds.x - left),
+      y: Math.round(panelBounds.y - top),
+      width: panelBounds.width,
+      height: panelBounds.height
+    }
+  };
+}
+
+function applyOverlayWindowLayout(overlay) {
+  if (overlay.window.isDestroyed()) return undefined;
+  const layout = getOverlayWindowLayout(overlay);
+  if (!layout.controlsVisible) overlay.controlsVisible = false;
+  overlay.layout = layout;
+  overlay.window.setResizable(!layout.controlsVisible);
+  const currentBounds = overlay.window.getBounds();
+  if (!sameWindowBounds(currentBounds, layout.windowBounds)) {
+    overlay.window.setBounds(layout.windowBounds);
+  }
+  return layout;
+}
+
+function handleOverlayWindowMoved(overlay, shouldPersist) {
+  if (overlay.window.isDestroyed()) return;
+  const currentBounds = overlay.window.getBounds();
+  if (overlay.controlsVisible && overlay.layout) {
+    const deltaX = currentBounds.x - overlay.layout.windowBounds.x;
+    const deltaY = currentBounds.y - overlay.layout.windowBounds.y;
+    if (deltaX || deltaY) {
+      const currentImageBounds = overlay.imageBounds || currentBounds;
+      overlay.imageBounds = {
+        ...currentImageBounds,
+        x: currentImageBounds.x + deltaX,
+        y: currentImageBounds.y + deltaY
+      };
+      const layout = applyOverlayWindowLayout(overlay);
+      notifyOverlayLayoutChanged(overlay, layout);
+    }
+  } else {
+    overlay.imageBounds = currentBounds;
+    overlay.layout = getOverlayWindowLayout(overlay);
+  }
+  if (shouldPersist) handleOverlayBoundsChanged(overlay);
+}
+
+function handleOverlayWindowResized(overlay, shouldPersist) {
+  if (overlay.window.isDestroyed() || overlay.controlsVisible) return;
+  overlay.imageBounds = overlay.window.getBounds();
+  overlay.layout = getOverlayWindowLayout(overlay);
+  if (shouldPersist) handleOverlayBoundsChanged(overlay);
+}
+
+function notifyOverlayLayoutChanged(overlay, layout = overlay.layout) {
+  if (
+    !layout ||
+    overlay.window.isDestroyed() ||
+    overlay.window.webContents.isDestroyed()
+  ) return;
+  overlay.window.webContents.send('overlay:layout-changed', layout);
+}
+
 function handleOverlayBoundsChanged(overlay) {
   if (overlay.window.isDestroyed()) return;
-  if (updateOverlayDisplay(overlay)) notifyOverlayListChanged();
+  if (updateOverlayDisplay(overlay, overlay.imageBounds || overlay.window.getBounds())) notifyOverlayListChanged();
   scheduleOverlaySessionSave();
 }
 
 function serializeOverlay(overlay) {
-  const bounds = overlay.window.getBounds();
+  const bounds = { ...(overlay.imageBounds || overlay.window.getBounds()) };
   updateOverlayDisplay(overlay, bounds);
   return {
     id: overlay.id,
@@ -946,8 +1193,10 @@ async function resetOverlayLayout() {
     const x = workArea.x + column * 36;
     const maxY = Math.max(workArea.y, workArea.y + workArea.height - height);
     const y = workArea.y + ((row * 36) % Math.max(1, maxY - workArea.y + 1));
-    overlay.window.setBounds({ x, y, width, height });
-    updateOverlayDisplay(overlay);
+    overlay.imageBounds = { x, y, width, height };
+    const layout = applyOverlayWindowLayout(overlay);
+    notifyOverlayLayoutChanged(overlay, layout);
+    updateOverlayDisplay(overlay, overlay.imageBounds);
     index++;
   }
   await saveOverlaySession();
@@ -1484,6 +1733,9 @@ async function openFloatingWindow(id, restoreRecord, options = {}) {
     id: overlayId,
     imageId: id,
     window,
+    imageBounds: bounds ? { ...bounds } : window.getBounds(),
+    controlsVisible: false,
+    controlsSize: undefined,
     opacity: restoreRecord ? restoreRecord.opacity : 1,
     rotation: restoreRecord ? restoreRecord.rotation : 0,
     locked: restoreRecord ? restoreRecord.locked : false,
@@ -1496,9 +1748,10 @@ async function openFloatingWindow(id, restoreRecord, options = {}) {
     displayScaleFactor: restoreRecord ? restoreRecord.displayScaleFactor : undefined,
     displayWorkArea: restoreRecord ? restoreRecord.displayWorkArea : undefined
   };
+  overlay.layout = getOverlayWindowLayout(overlay);
   if (restoreRecord) {
     window.setIgnoreMouseEvents(overlay.clickThrough, { forward: true });
-    updateOverlayDisplay(overlay, bounds || window.getBounds());
+    updateOverlayDisplay(overlay, overlay.imageBounds);
   }
   overlayWindows.set(overlayId, overlay);
   const readyToShow = new Promise((resolve) => {
@@ -1518,10 +1771,10 @@ async function openFloatingWindow(id, restoreRecord, options = {}) {
     if (shouldPersist) scheduleOverlaySessionSave();
   });
   window.on('move', () => {
-    if (shouldPersist) handleOverlayBoundsChanged(overlay);
+    handleOverlayWindowMoved(overlay, shouldPersist);
   });
   window.on('resize', () => {
-    if (shouldPersist) handleOverlayBoundsChanged(overlay);
+    handleOverlayWindowResized(overlay, shouldPersist);
   });
   window.on('will-move', (event) => {
     if (overlay.locked) event.preventDefault();
@@ -1550,6 +1803,7 @@ async function rememberImage(id) {
 
 async function replaceOverlayImage(overlay, image) {
   await rememberImage(image.id);
+  hideOverlayControls(overlay);
   overlay.imageId = image.id;
   overlay.defaultWidth = 640;
   overlay.defaultHeight = 480;
@@ -1651,6 +1905,7 @@ function createTray() {
 function setAllOverlayVisibility(visible) {
   for (const overlay of overlayWindows.values()) {
     if (overlay.window.isDestroyed()) continue;
+    if (!visible) hideOverlayControls(overlay);
     if (visible) overlay.window.show();
     else overlay.window.hide();
   }

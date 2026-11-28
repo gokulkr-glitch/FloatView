@@ -40,6 +40,10 @@ function createAlphaPng(red = 255, green = 80, blue = 80) {
   ]);
 }
 
+function toPlainObject(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
 class MockBrowserWindow {
   static instances = [];
 
@@ -52,6 +56,7 @@ class MockBrowserWindow {
       events: new Map(),
       send: (...args) => this.webContents.sent.push(args),
       on: (name, callback) => this.webContents.events.set(name, callback),
+      isDestroyed: () => this.destroyed,
       setWindowOpenHandler: (callback) => { this.webContents.windowOpenHandler = callback; }
     };
     this.bounds = { x: options.x || 0, y: options.y || 0, width: options.width, height: options.height };
@@ -70,6 +75,7 @@ class MockBrowserWindow {
   setTitle(title) { this.title = title; }
   setSize(width, height) { this.bounds = { ...this.bounds, width, height }; }
   setBounds(bounds) { this.bounds = { ...bounds }; }
+  setResizable(resizable) { this.resizable = resizable; }
   getBounds() { return { ...this.bounds }; }
   setIgnoreMouseEvents(...args) { this.ignoreMouseEvents = args; }
   isDestroyed() { return this.destroyed; }
@@ -390,14 +396,76 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   assert.equal(overlayList.find((overlay) => overlay.id === overlayId).clickThrough, true);
 
   const startingBounds = await ipcHandlers.get('overlay:get-bounds')(overlayEvent);
-  assert.deepEqual(startingBounds, { x: 0, y: 0, width: 640, height: 480 });
+  assert.deepEqual(toPlainObject(startingBounds), { x: 0, y: 0, width: 640, height: 480 });
+  let overlayLayout = await ipcHandlers.get('overlay:set-controls-visible')(overlayEvent, true, {
+    width: 280,
+    height: 300
+  });
+  assert.equal(overlayLayout.placement, 'right');
+  assert.deepEqual(toPlainObject(overlayLayout.panel), { x: 652, y: 90, width: 280, height: 300 });
+  assert.deepEqual(overlayWindow.getBounds(), { x: 0, y: 0, width: 932, height: 480 });
+  assert.equal(overlayWindow.resizable, false, 'the expanded control window cannot be resized independently');
+
+  await ipcHandlers.get('overlay:set-bounds')(overlayEvent, {
+    x: 1280,
+    y: 200,
+    width: 600,
+    height: 400
+  });
+  overlayLayout = overlayWindow.webContents.sent.filter(([channel]) => channel === 'overlay:layout-changed').at(-1)[1];
+  assert.equal(overlayLayout.placement, 'left', 'the panel moves left when there is no room on the right');
+  assert.deepEqual(toPlainObject(overlayLayout.image), { x: 292, y: 0, width: 600, height: 400 });
+  assert.deepEqual(toPlainObject(overlayLayout.panel), { x: 0, y: 50, width: 280, height: 300 });
+  assert.deepEqual(toPlainObject(await ipcHandlers.get('overlay:get-bounds')(overlayEvent)), {
+    x: 1280,
+    y: 200,
+    width: 600,
+    height: 400
+  }, 'overlay bounds refer to the image frame, not the expanded BrowserWindow');
+
+  await ipcHandlers.get('overlay:set-bounds')(overlayEvent, {
+    x: 100,
+    y: 0,
+    width: 1700,
+    height: 500
+  });
+  overlayLayout = overlayWindow.webContents.sent.filter(([channel]) => channel === 'overlay:layout-changed').at(-1)[1];
+  assert.equal(overlayLayout.placement, 'below', 'the panel moves below when neither side has room');
+  assert.deepEqual(toPlainObject(overlayLayout.panel), { x: 710, y: 512, width: 280, height: 300 });
+  await ipcHandlers.get('overlay:set-bounds')(overlayEvent, {
+    x: 100,
+    y: 400,
+    width: 1700,
+    height: 300
+  });
+  overlayLayout = overlayWindow.webContents.sent.filter(([channel]) => channel === 'overlay:layout-changed').at(-1)[1];
+  assert.equal(overlayLayout.placement, 'above', 'the panel moves above when there is no room below');
+  assert.deepEqual(toPlainObject(overlayLayout.panel), { x: 710, y: 0, width: 280, height: 300 });
+  assert.deepEqual(toPlainObject(overlayLayout.image), { x: 0, y: 312, width: 1700, height: 300 });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const expandedWindowSession = JSON.parse(await fs.readFile(path.join(userData, 'overlay-session.json'), 'utf8'));
+  assert.deepEqual(expandedWindowSession.overlays[0].bounds, {
+    x: 100,
+    y: 400,
+    width: 1700,
+    height: 300
+  }, 'session persistence stores the image frame rather than the expanded control window');
+  await assert.rejects(
+    async () => ipcHandlers.get('overlay:set-controls-visible')(overlayEvent, true, { width: 10, height: 300 }),
+    /outside the supported range/
+  );
+  overlayLayout = await ipcHandlers.get('overlay:set-controls-visible')(overlayEvent, false);
+  assert.equal(overlayLayout.controlsVisible, false);
+  assert.deepEqual(overlayWindow.getBounds(), { x: 100, y: 400, width: 1700, height: 300 });
+  assert.equal(overlayWindow.resizable, true, 'the window is resizable again when controls are hidden');
+
   const customBounds = await ipcHandlers.get('overlay:set-bounds')(overlayEvent, {
     x: 55,
     y: 75,
     width: 800,
     height: 600
   });
-  assert.deepEqual(customBounds, { x: 55, y: 75, width: 800, height: 600 });
+  assert.deepEqual(toPlainObject(customBounds), { x: 55, y: 75, width: 800, height: 600 });
   await assert.rejects(
     async () => ipcHandlers.get('overlay:set-bounds')(overlayEvent, { x: 0, y: 0, width: 10, height: 10 }),
     /outside the supported range/
@@ -407,6 +475,16 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   const secondOverlayWindow = MockBrowserWindow.instances[2];
   const secondOverlayEvent = { sender: secondOverlayWindow.webContents };
   assert.notEqual(secondOverlayId, overlayId);
+  assert.deepEqual(secondOverlayWindow.getBounds(), { x: 2140, y: 520, width: 640, height: 480 });
+  let secondaryLayout = await ipcHandlers.get('overlay:set-controls-visible')(secondOverlayEvent, true, {
+    width: 280,
+    height: 300
+  });
+  assert.equal(secondaryLayout.placement, 'above');
+  assert.deepEqual(toPlainObject(secondaryLayout.panel), { x: 180, y: 0, width: 280, height: 300 });
+  assert.deepEqual(toPlainObject(secondaryLayout.image), { x: 0, y: 312, width: 640, height: 480 });
+  secondaryLayout = await ipcHandlers.get('overlay:set-controls-visible')(secondOverlayEvent, false);
+  assert.equal(secondaryLayout.controlsVisible, false);
   assert.deepEqual(secondOverlayWindow.getBounds(), { x: 2140, y: 520, width: 640, height: 480 });
   assert.equal((await ipcHandlers.get('overlay:get-image')(secondOverlayEvent)).image.id, 'builtin:logo-aurora');
   assert.equal((await ipcHandlers.get('overlay:get-image')(overlayEvent)).opacity, 0.5);

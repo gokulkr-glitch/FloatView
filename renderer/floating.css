@@ -16,7 +16,7 @@ html, body {
 
 body { color: #eef0f7; }
 [hidden] { display: none !important; }
-.overlay:not([data-controls-visible="true"]) .overlay-controls,
+.overlay:not([data-controls-visible="true"]):not([data-controls-visible="measuring"]) .overlay-controls,
 .overlay:not([data-controls-visible="true"]) .resize-handle {
   display: none !important;
   pointer-events: none !important;
@@ -34,12 +34,24 @@ body { color: #eef0f7; }
 
 .image-stage {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   display: grid;
   place-items: center;
   overflow: visible;
   background: transparent;
+  z-index: 1;
   -webkit-app-region: no-drag;
+}
+
+.overlay[data-controls-visible="true"] .image-stage::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #9eafff;
+  content: '';
+  pointer-events: none;
 }
 
 #image {
@@ -72,14 +84,14 @@ body { color: #eef0f7; }
 
 .overlay-controls {
   position: absolute;
-  z-index: 2;
-  top: 8px;
-  right: 8px;
-  left: 8px;
+  z-index: 10;
+  top: 0;
+  left: 0;
   display: grid;
   gap: 5px;
-  max-width: min(520px, calc(100vw - 16px));
-  max-height: calc(100% - 16px);
+  width: 520px;
+  max-width: none;
+  max-height: none;
   overflow-y: auto;
   padding: 7px;
   border: 1px solid rgba(193, 202, 238, 0.16);
@@ -87,6 +99,15 @@ body { color: #eef0f7; }
   background: #0d1019;
   box-shadow: 0 5px 22px rgba(0, 0, 0, 0.24);
   -webkit-app-region: no-drag;
+}
+
+.overlay[data-controls-visible="measuring"] .overlay-controls {
+  display: grid !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
 }
 
 .control-heading, .control-row { display: flex; align-items: center; gap: 5px; }

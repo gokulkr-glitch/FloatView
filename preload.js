@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld('floatView', {
   getOverlayImage: () => ipcRenderer.invoke('overlay:get-image'),
   getOverlayBounds: () => ipcRenderer.invoke('overlay:get-bounds'),
   setOverlayBounds: (bounds) => ipcRenderer.invoke('overlay:set-bounds', bounds),
+  setOverlayControlsVisible: (visible, panelSize) => ipcRenderer.invoke('overlay:set-controls-visible', visible, panelSize),
+  onOverlayLayoutChanged: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('An overlay layout callback is required.');
+    ipcRenderer.on('overlay:layout-changed', (_event, layout) => callback(layout));
+  },
   setOverlaySetting: (setting, value) => ipcRenderer.invoke('overlay:set-setting', setting, value),
   onClickThroughChanged: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('A click-through change callback is required.');

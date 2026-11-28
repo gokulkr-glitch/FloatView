@@ -23,6 +23,8 @@ let rotation = 0;
 let freeStretch = false;
 let locked = false;
 let clickThrough = false;
+let controlsVisible = false;
+let controlsRequestId = 0;
 let moveGesture;
 let pendingMoveBounds;
 let moveUpdateInProgress = false;
@@ -76,6 +78,7 @@ window.floatView.onClickThroughChanged((enabled) => {
   else showControls();
   renderSettings();
 });
+window.floatView.onOverlayLayoutChanged(handleOverlayLayoutChanged);
 
 window.floatView.getOverlayImage().then((overlay) => {
   document.title = overlay.image.filename;
@@ -109,6 +112,7 @@ async function updateSetting(setting, value) {
     if (setting === 'freeStretch') freeStretch = result.value;
     if (setting === 'clickThrough') clickThrough = result.value;
     renderSettings();
+    if (setting === 'rotation') refreshControlsLayout();
   } catch (error) {
     console.error(`Unable to update overlay ${setting}:`, error);
     renderSettings();
@@ -116,29 +120,105 @@ async function updateSetting(setting, value) {
   }
 }
 
-function showControls() {
-  overlayElement.setAttribute('data-controls-visible', 'true');
+async function showControls() {
+  if (controlsVisible) return;
+  controlsVisible = true;
+  const requestId = ++controlsRequestId;
+  overlayElement.setAttribute('data-controls-visible', 'measuring');
   controlsElement.hidden = false;
-  controlsElement.inert = false;
-  controlsElement.setAttribute('aria-hidden', 'false');
-  for (const handle of resizeHandles) {
-    handle.hidden = false;
-    handle.inert = false;
-    handle.setAttribute('aria-hidden', 'false');
+  controlsElement.inert = true;
+  controlsElement.setAttribute('aria-hidden', 'true');
+  controlsElement.style.width = '';
+  controlsElement.style.height = '';
+  const panelRect = controlsElement.getBoundingClientRect();
+  try {
+    const layout = await window.floatView.setOverlayControlsVisible(true, {
+      width: panelRect.width,
+      height: panelRect.height
+    });
+    if (requestId !== controlsRequestId || !controlsVisible) return;
+    applyOverlayLayout(layout);
+    setControlsDomVisibility(true);
+  } catch (error) {
+    if (requestId !== controlsRequestId) return;
+    controlsVisible = false;
+    setControlsDomVisibility(false);
+    console.error('Unable to show overlay controls:', error);
+    showError(error.message || 'The overlay controls could not be shown.');
   }
 }
 
-function hideControls() {
-  if (controlsElement.contains(document.activeElement)) document.activeElement.blur();
-  overlayElement.setAttribute('data-controls-visible', 'false');
-  controlsElement.hidden = true;
-  controlsElement.inert = true;
-  controlsElement.setAttribute('aria-hidden', 'true');
+function setControlsDomVisibility(visible) {
+  overlayElement.setAttribute('data-controls-visible', String(visible));
+  controlsElement.hidden = !visible;
+  controlsElement.inert = !visible;
+  controlsElement.setAttribute('aria-hidden', String(!visible));
   for (const handle of resizeHandles) {
-    handle.hidden = true;
-    handle.inert = true;
-    handle.setAttribute('aria-hidden', 'true');
+    handle.hidden = !visible;
+    handle.inert = !visible;
+    handle.setAttribute('aria-hidden', String(!visible));
   }
+}
+
+function hideControls(updateMain = true) {
+  const wasVisible = controlsVisible;
+  controlsVisible = false;
+  const requestId = ++controlsRequestId;
+  if (controlsElement.contains(document.activeElement)) document.activeElement.blur();
+  setControlsDomVisibility(false);
+  if (updateMain && wasVisible) {
+    window.floatView.setOverlayControlsVisible(false).then((layout) => {
+      if (requestId === controlsRequestId) applyOverlayLayout(layout);
+    }).catch((error) => {
+      if (requestId !== controlsRequestId) return;
+      console.error('Unable to hide overlay controls:', error);
+      showError(error.message || 'The overlay controls could not be hidden.');
+    });
+  }
+}
+
+function measureControls() {
+  controlsElement.style.width = '';
+  controlsElement.style.height = '';
+  const rect = controlsElement.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
+function refreshControlsLayout() {
+  if (!controlsVisible) return;
+  const requestId = controlsRequestId;
+  window.floatView.setOverlayControlsVisible(true, measureControls()).then((layout) => {
+    if (requestId === controlsRequestId && controlsVisible) applyOverlayLayout(layout);
+  }).catch((error) => {
+    if (requestId !== controlsRequestId) return;
+    console.error('Unable to reposition overlay controls:', error);
+    showError(error.message || 'The overlay controls could not be repositioned.');
+  });
+}
+
+function handleOverlayLayoutChanged(layout) {
+  applyOverlayLayout(layout);
+  if (layout && !layout.controlsVisible && controlsVisible) hideControls(false);
+}
+
+function applyOverlayLayout(layout) {
+  if (!layout || !layout.image) return;
+  imageStage.style.left = `${layout.image.x}px`;
+  imageStage.style.top = `${layout.image.y}px`;
+  imageStage.style.width = `${layout.image.width}px`;
+  imageStage.style.height = `${layout.image.height}px`;
+  if (layout.panel) {
+    controlsElement.style.left = `${layout.panel.x}px`;
+    controlsElement.style.top = `${layout.panel.y}px`;
+    controlsElement.style.width = `${layout.panel.width}px`;
+    controlsElement.style.height = `${layout.panel.height}px`;
+  } else {
+    controlsElement.style.left = '';
+    controlsElement.style.top = '';
+    controlsElement.style.width = '';
+    controlsElement.style.height = '';
+  }
+  renderImageGeometry();
 }
 
 function hideControlsWhenClickingOutside(event) {

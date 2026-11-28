@@ -61,6 +61,7 @@ class MockElement {
     return false;
   }
   blur() {}
+  getBoundingClientRect() { return { width: 280, height: 300 }; }
 }
 
 test('floating controls preserve proportions and keep overlay interactions independent', async () => {
@@ -71,8 +72,9 @@ test('floating controls preserve proportions and keep overlay interactions indep
   assert.match(overlayMarkup, /<main class="overlay" data-controls-visible="false">/);
   assert.match(overlayMarkup, /<section class="overlay-controls"[^>]*\shidden>/);
   assert.equal((overlayMarkup.match(/class="resize-handle[^"]*"[^>]*\shidden>/g) || []).length, 4);
-  assert.match(overlayStyles, /\.overlay:not\(\[data-controls-visible="true"\]\) \.overlay-controls,[\s\S]*display: none !important;/);
+  assert.match(overlayStyles, /\.overlay:not\(\[data-controls-visible="true"\]\)[\s\S]*\.overlay-controls,[\s\S]*display: none !important;/);
   assert.match(overlayStyles, /pointer-events: none !important;/);
+  assert.match(overlayStyles, /\.image-stage::after/);
   const elements = new Map();
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -107,12 +109,22 @@ test('floating controls preserve proportions and keep overlay interactions indep
   };
   let bounds = { x: 0, y: 0, width: 640, height: 480 };
   let clickThroughChanged;
+  let overlayLayoutChanged;
+  let fakeControlsVisible = false;
   let resizeObserver;
   const overlayRoot = document.querySelector('.overlay');
   const imageStage = document.querySelector('#image-stage');
   const controlsElement = document.querySelector('.overlay-controls');
   const hideControlsButton = document.querySelector('#hide-controls-button');
   hideControlsButton.parentElement = controlsElement;
+  const makeOverlayLayout = () => ({
+    controlsVisible: fakeControlsVisible,
+    placement: fakeControlsVisible ? 'right' : null,
+    image: { x: 0, y: 0, width: bounds.width, height: bounds.height },
+    panel: fakeControlsVisible
+      ? { x: bounds.width + 12, y: 0, width: 280, height: 300 }
+      : null
+  });
   const floatView = {
     getOverlayImage: async () => ({ ...state, image: { ...state.image } }),
     setOverlaySetting: async (setting, value) => {
@@ -121,12 +133,18 @@ test('floating controls preserve proportions and keep overlay interactions indep
       return { setting, value };
     },
     onClickThroughChanged: (callback) => { clickThroughChanged = callback; },
+    onOverlayLayoutChanged: (callback) => { overlayLayoutChanged = callback; },
+    setOverlayControlsVisible: async (visible) => {
+      fakeControlsVisible = visible;
+      return makeOverlayLayout();
+    },
     getOverlayBounds: async () => ({ ...bounds }),
     setOverlayBounds: async (nextBounds) => {
       bounds = { ...nextBounds };
       imageStage.clientWidth = bounds.width;
       imageStage.clientHeight = bounds.height;
       resizeObserver.callback();
+      overlayLayoutChanged(makeOverlayLayout());
       return { ...bounds };
     },
     resetOverlaySize: async () => {
@@ -134,6 +152,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
       imageStage.clientWidth = bounds.width;
       imageStage.clientHeight = bounds.height;
       resizeObserver.callback();
+      overlayLayoutChanged(makeOverlayLayout());
     },
     resetOverlay: async () => {
       state.opacity = 1;
@@ -145,6 +164,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
       imageStage.clientWidth = bounds.width;
       imageStage.clientHeight = bounds.height;
       resizeObserver.callback();
+      overlayLayoutChanged(makeOverlayLayout());
     },
     closeOverlay: async () => {}
   };
@@ -184,8 +204,11 @@ test('floating controls preserve proportions and keep overlay interactions indep
   assert.ok(resizeHandles.every((handle) => handle.hidden), 'new overlays start without visible resize handles');
 
   await image.dispatch('pointerdown', { pointerId: 20, screenX: 20, screenY: 30 });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controlsElement.hidden, false, 'clicking the image shows controls');
   assert.equal(overlayRoot.attributes.get('data-controls-visible'), 'true');
+  assert.equal(controlsElement.style.left, `${bounds.width + 12}px`, 'the panel is laid out outside the image frame');
+  assert.equal(controlsElement.style.top, '0px');
   assert.ok(resizeHandles.every((handle) => !handle.hidden), 'resize handles appear with the controls');
   await image.dispatch('pointerup', { pointerId: 20 });
 
@@ -202,6 +225,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
   await image.dispatch('pointerup', { pointerId: 21 });
   assert.equal(controlsElement.hidden, false, 'clicking the image again restores controls');
   await document.dispatch('pointerdown', { target: imageStage });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controlsElement.hidden, true, 'clicking outside the image hides controls');
 
   await image.dispatch('pointerdown', { pointerId: 22, screenX: 20, screenY: 30 });
@@ -214,6 +238,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
   assert.equal(controlsElement.hidden, true, 'click-through hides controls that can no longer receive input');
   state.clickThrough = false;
   clickThroughChanged(false);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controlsElement.hidden, false, 'the recovery shortcut restores controls when click-through is disabled');
 
   const opacity = document.querySelector('#opacity');
@@ -328,6 +353,12 @@ test('floating controls preserve proportions and keep overlay interactions indep
     getOverlayImage: async () => ({ ...secondState, image: { ...secondState.image } }),
     setOverlaySetting: async (setting, value) => ({ setting, value }),
     onClickThroughChanged() {},
+    onOverlayLayoutChanged() {},
+    setOverlayControlsVisible: async (visible) => ({
+      controlsVisible: visible,
+      image: { x: 0, y: 0, width: 640, height: 480 },
+      panel: visible ? { x: 652, y: 0, width: 280, height: 300 } : null
+    }),
     getOverlayBounds: async () => ({ x: 400, y: 300, width: 640, height: 480 }),
     setOverlayBounds: async () => {},
     resetOverlaySize: async () => {},
