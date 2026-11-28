@@ -71,11 +71,12 @@ let overlaySavePromise = Promise.resolve();
 let isSavingBeforeQuit = false;
 let isRestoringSession = false;
 let displayChangeTimer;
+let selectorInitialized = false;
 let startupProgress = {
   stage: 'Initializing FloatView',
   status: 'Preparing your workspace',
   progress: 5,
-  version: require('./package.json').version
+  version: app.getVersion()
 };
 
 app.setName('FloatView');
@@ -371,6 +372,8 @@ function validateOverlayRecord(record) {
     typeof record.locked !== 'boolean' ||
     typeof record.clickThrough !== 'boolean' ||
     typeof record.freeStretch !== 'boolean' ||
+    (record.tintColor !== undefined && record.tintColor !== null &&
+      (typeof record.tintColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(record.tintColor))) ||
     (record.visible !== undefined && typeof record.visible !== 'boolean')
   ) {
     throw new Error('The saved overlay contains invalid identity, image, bounds, or settings.');
@@ -384,6 +387,7 @@ function validateOverlayRecord(record) {
     locked: record.locked,
     clickThrough: record.clickThrough,
     freeStretch: record.freeStretch,
+    tintColor: typeof record.tintColor === 'string' ? record.tintColor.toUpperCase() : null,
     visible: record.visible !== false,
     displayId: typeof record.displayId === 'string' || typeof record.displayId === 'number'
       ? record.displayId
@@ -497,6 +501,24 @@ function registerImageProtocol() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('window:selector-ready', (event) => {
+    assertMainWindow(event);
+    if (selectorInitialized) return false;
+    selectorInitialized = true;
+    publishStartupProgress('Ready', 'Your workspace is ready', 100);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+      mainWindow.webContents.send('selector:shown');
+    }
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      const completedSplash = splashWindow;
+      setTimeout(() => {
+        if (!completedSplash.isDestroyed()) completedSplash.close();
+      }, 180);
+    }
+    return true;
+  });
   ipcMain.handle('window:open-assets-folder', (event) => {
     assertMainWindow(event);
     return shell.openPath(imageDirectory);
@@ -703,7 +725,8 @@ function registerIpcHandlers() {
       rotation: overlay.rotation,
       locked: overlay.locked,
       clickThrough: overlay.clickThrough,
-      freeStretch: overlay.freeStretch
+      freeStretch: overlay.freeStretch,
+      tintColor: overlay.tintColor || null
     };
   });
   ipcMain.handle('overlay:set-setting', (event, setting, value) => {
@@ -786,6 +809,7 @@ function registerIpcHandlers() {
     const overlay = getOverlayForSender(event);
     overlay.opacity = 1;
     overlay.rotation = 0;
+    overlay.tintColor = null;
     overlay.freeStretch = false;
     if (overlay.clickThrough) updateOverlaySetting(overlay, 'clickThrough', false);
     overlay.imageBounds = {
@@ -1142,6 +1166,7 @@ function serializeOverlay(overlay) {
     locked: overlay.locked,
     clickThrough: overlay.clickThrough,
     freeStretch: overlay.freeStretch,
+    tintColor: overlay.tintColor || null,
     visible: overlay.window.isVisible(),
     displayId: overlay.displayId,
     displayLabel: overlay.displayLabel,
@@ -1741,6 +1766,9 @@ async function openFloatingWindow(id, restoreRecord, options = {}) {
     locked: restoreRecord ? restoreRecord.locked : false,
     clickThrough: restoreRecord ? restoreRecord.clickThrough : false,
     freeStretch: restoreRecord ? restoreRecord.freeStretch : false,
+    tintColor: restoreRecord && typeof restoreRecord.tintColor === 'string' && /^#[0-9a-f]{6}$/i.test(restoreRecord.tintColor)
+      ? restoreRecord.tintColor.toUpperCase()
+      : null,
     defaultWidth,
     defaultHeight,
     displayId: restoreRecord ? restoreRecord.displayId : undefined,
@@ -1832,6 +1860,11 @@ function updateOverlaySetting(overlay, setting, value) {
       overlay.window.webContents.send('overlay:click-through-changed', value);
       notifyOverlayListChanged();
     }
+  } else if (setting === 'tintColor') {
+    if (value !== null && (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))) {
+      throw new Error('Choose a valid six-digit HEX color or restore the original colors.');
+    }
+    overlay.tintColor = value === null ? null : value.toUpperCase();
   } else {
     throw new Error('Unsupported overlay setting.');
   }
@@ -1846,8 +1879,9 @@ function createMainWindow() {
     minWidth: 760,
     minHeight: 560,
     icon: getApplicationIconPath(),
+    frame: false,
     show: false,
-    backgroundColor: '#0b0e14',
+    backgroundColor: '#f1ead3',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1859,20 +1893,95 @@ function createMainWindow() {
 
   const selectorPage = path.join(__dirname, 'renderer', 'index.html');
   guardWindowNavigation(mainWindow, selectorPage);
-  mainWindow.loadFile(selectorPage);
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-    mainWindow.webContents.send('selector:shown');
+  mainWindow.loadFile(selectorPage).catch((error) => {
+    console.error('Unable to load the selector window:', error);
+    showStartupError(error);
   });
+  mainWindow.once('ready-to-show', () => publishStartupProgress(
+    'Preparing display system',
+    'Finishing the workspace interface',
+    92
+  ));
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
       mainWindow.hide();
     }
   });
+  mainWindow.on('maximize', () => mainWindow.webContents.send('window:maximized-changed', true));
+  mainWindow.on('unmaximize', () => mainWindow.webContents.send('window:maximized-changed', false));
   mainWindow.on('closed', () => {
     mainWindow = undefined;
   });
+}
+
+function publishStartupProgress(stage, status, progress) {
+  startupProgress = {
+    stage,
+    status,
+    progress: Math.max(0, Math.min(100, Math.round(progress))),
+    version: app.getVersion()
+  };
+  if (splashWindow && !splashWindow.isDestroyed() && !splashWindow.webContents.isLoading()) {
+    splashWindow.webContents.send('startup:progress', startupProgress);
+  }
+}
+
+function createSplashWindow() {
+  if (splashWindow && !splashWindow.isDestroyed()) return;
+  splashWindow = new BrowserWindow({
+    width: 650,
+    height: 480,
+    minWidth: 650,
+    minHeight: 480,
+    maxWidth: 650,
+    maxHeight: 480,
+    resizable: false,
+    frame: false,
+    center: true,
+    show: false,
+    backgroundColor: '#0d1b14',
+    skipTaskbar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  const splashPage = path.join(__dirname, 'renderer', 'splash.html');
+  guardWindowNavigation(splashWindow, splashPage);
+  splashWindow.webContents.on('did-finish-load', () => {
+    if (!splashWindow || splashWindow.isDestroyed()) return;
+    if (selectorInitialized) {
+      splashWindow.close();
+      return;
+    }
+    splashWindow.show();
+    splashWindow.webContents.send('startup:progress', startupProgress);
+  });
+  splashWindow.on('closed', () => { splashWindow = undefined; });
+  splashWindow.loadFile(splashPage).catch((error) => {
+    console.error('Unable to load the startup screen:', error);
+    dialog.showErrorBox('FloatView failed to start', error.message);
+    app.quit();
+  });
+}
+
+function showStartupError(error) {
+  if (!splashWindow || splashWindow.isDestroyed()) createSplashWindow();
+  const message = error && error.message ? error.message : 'An unexpected startup error occurred.';
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    const showError = () => {
+      splashWindow.webContents.send('startup:error', message);
+      splashWindow.show();
+    };
+    if (splashWindow.webContents.isLoading()) splashWindow.webContents.once('did-finish-load', showError);
+    else showError();
+  } else {
+    dialog.showErrorBox('FloatView failed to start', message);
+    app.quit();
+  }
 }
 
 function showMainWindow() {

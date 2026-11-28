@@ -46,6 +46,7 @@ function toPlainObject(value) {
 
 class MockBrowserWindow {
   static instances = [];
+  static splashInstances = [];
 
   constructor(options) {
     this.options = options;
@@ -56,12 +57,15 @@ class MockBrowserWindow {
       events: new Map(),
       send: (...args) => this.webContents.sent.push(args),
       on: (name, callback) => this.webContents.events.set(name, callback),
+      once: (name, callback) => this.webContents.events.set(name, callback),
+      isLoading: () => false,
       isDestroyed: () => this.destroyed,
       setWindowOpenHandler: (callback) => { this.webContents.windowOpenHandler = callback; }
     };
     this.bounds = { x: options.x || 0, y: options.y || 0, width: options.width, height: options.height };
     this.destroyed = false;
-    MockBrowserWindow.instances.push(this);
+    if (options.webPreferences.preload.endsWith('splash-preload.js')) MockBrowserWindow.splashInstances.push(this);
+    else MockBrowserWindow.instances.push(this);
   }
 
   once(name, callback) {
@@ -71,6 +75,8 @@ class MockBrowserWindow {
   on(name, callback) { this.events.set(name, callback); }
   loadFile(file, options) { this.loadedFile = file; this.loadOptions = options; return Promise.resolve(); }
   show() { this.visible = true; }
+  focus() {}
+  close() { this.destroyed = true; }
   isVisible() { return Boolean(this.visible); }
   setTitle(title) { this.title = title; }
   setSize(width, height) { this.bounds = { ...this.bounds, width, height }; }
@@ -163,6 +169,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
         bounds: { x: 1940, y: -140, width: 500, height: 300 },
         opacity: 0.6,
         rotation: 90,
+        tintColor: '#2b644b',
         locked: true,
         clickThrough: false,
         freeStretch: true,
@@ -188,6 +195,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
     app: {
       setName() {},
       setAppUserModelId() {},
+      getVersion: () => '1.0.0',
       requestSingleInstanceLock: () => true,
       whenReady: () => Promise.resolve(),
       getPath: () => userData,
@@ -221,6 +229,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
       handle: (scheme, handler) => protocolHandlers.set(scheme, handler)
     },
     screen,
+    shell: { openPath: async () => '' },
     Tray: class {
       setToolTip() {}
       setContextMenu(menu) { trayMenu = menu; }
@@ -230,6 +239,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   const mockedProcess = { pid: process.pid, resourcesPath: userData };
 
   MockBrowserWindow.instances = [];
+  MockBrowserWindow.splashInstances = [];
   const mainPath = path.join(__dirname, '..', 'main.js');
   const mainSource = await fs.readFile(mainPath, 'utf8');
   vm.runInNewContext(mainSource, {
@@ -249,8 +259,25 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(startupErrors.length, 0, startupErrors[0] && startupErrors[0][1]);
+  assert.equal(MockBrowserWindow.splashInstances.length, 1, 'startup creates a dedicated splash window');
+  assert.equal(MockBrowserWindow.splashInstances[0].options.webPreferences.contextIsolation, true);
+  assert.equal(MockBrowserWindow.splashInstances[0].options.webPreferences.nodeIntegration, false);
   const mainWindow = MockBrowserWindow.instances[0];
   assert.ok(mainWindow, 'main library window should start');
+  const splashWindow = MockBrowserWindow.splashInstances[0];
+  splashWindow.webContents.events.get('did-finish-load')();
+  assert.equal(splashWindow.isVisible(), true, 'the splash becomes visible after its renderer loads');
+  const visibleProgress = splashWindow.webContents.sent[splashWindow.webContents.sent.length - 1][1];
+  assert.ok(visibleProgress.progress >= 8 && visibleProgress.progress < 100);
+  assert.equal(visibleProgress.version, '1.0.0');
+  const startupComplete = await ipcHandlers.get('window:selector-ready')({ sender: mainWindow.webContents });
+  assert.equal(startupComplete, true);
+  assert.ok(mainWindow.isVisible(), 'the selector is shown when its initial library work completes');
+  assert.equal(
+    splashWindow.webContents.sent[splashWindow.webContents.sent.length - 1][1].progress,
+    100,
+    'startup completion reports real readiness'
+  );
   assert.equal(mainWindow.webContents.windowOpenHandler({ url: 'https://example.com' }).action, 'deny');
   let blockedNavigation = false;
   mainWindow.webContents.events.get('will-navigate')({
@@ -270,9 +297,9 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   assert.equal(shortcutData.settings.quickSwitchEnabled, true);
   assert.equal(shortcutData.settings.toggleSelector, 'CommandOrControl+Shift+Space');
   activeShortcuts.get('CommandOrControl+Shift+Space')();
-  assert.equal(mainWindow.isVisible(), true, 'the selector shortcut shows the main window');
+  assert.equal(mainWindow.isVisible(), false, 'the selector shortcut hides the visible main window');
   activeShortcuts.get('CommandOrControl+Shift+Space')();
-  assert.equal(mainWindow.isVisible(), false, 'the selector shortcut hides the main window');
+  assert.equal(mainWindow.isVisible(), true, 'the selector shortcut shows the hidden main window');
   const mainEvent = { sender: mainWindow.webContents };
   const previousSessionInfo = await ipcHandlers.get('window:get-previous-session')(mainEvent);
   assert.equal(previousSessionInfo.available, true);
@@ -380,6 +407,12 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
 
   await ipcHandlers.get('overlay:set-setting')(overlayEvent, 'opacity', 0.5);
   await ipcHandlers.get('overlay:set-setting')(overlayEvent, 'rotation', 90);
+  await ipcHandlers.get('overlay:set-setting')(overlayEvent, 'tintColor', '#2b644b');
+  assert.equal((await ipcHandlers.get('overlay:get-image')(overlayEvent)).tintColor, '#2B644B');
+  await assert.rejects(
+    Promise.resolve().then(() => ipcHandlers.get('overlay:set-setting')(overlayEvent, 'tintColor', 'not-a-color')),
+    /valid six-digit HEX color/
+  );
   await ipcHandlers.get('overlay:set-setting')(overlayEvent, 'locked', true);
   await ipcHandlers.get('overlay:set-setting')(overlayEvent, 'freeStretch', true);
   await ipcHandlers.get('overlay:set-setting')(overlayEvent, 'clickThrough', true);
@@ -617,6 +650,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   const restoredSettings = await ipcHandlers.get('overlay:get-image')(restoredEvent);
   assert.equal(restoredSettings.image.id, 'builtin:logo-aurora');
   assert.equal(restoredSettings.rotation, 90);
+  assert.equal(restoredSettings.tintColor, '#2B644B', 'validated overlay tint settings survive workspace restoration');
   assert.equal(restoredSettings.locked, true);
   assert.equal(restoredSettings.freeStretch, true);
 
@@ -658,11 +692,13 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   const restartedAppEvents = new Map();
   const restartedErrors = [];
   MockBrowserWindow.instances = [];
+  MockBrowserWindow.splashInstances = [];
   const restartedElectron = {
     ...fakeElectron,
     app: {
       setName() {},
       setAppUserModelId() {},
+      getVersion: () => '1.0.0',
       requestSingleInstanceLock: () => true,
       whenReady: () => Promise.resolve(),
       getPath: () => userData,

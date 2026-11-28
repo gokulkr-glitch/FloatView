@@ -81,7 +81,7 @@ FloatView was developed to allow users to:
 
 ### Application
 
-- Dark, compact, professional desktop UI.
+- Warm cream-and-forest creative workspace with a matching dark forest startup splash.
 - Configurable global shortcuts.
 - Quick switching between library assets.
 - System tray controls.
@@ -94,55 +94,19 @@ FloatView was developed to allow users to:
 
 ### Main window
 
-The main window is called the quick selector. Its layout consists of:
+The selector is a compact three-column creative workspace with a custom frameless title bar:
 
-1. **Top bar**
-   - FloatView brand.
-   - Current shortcut hint.
-   - **Settings** button.
-   - Ready status indicator.
-2. **Page heading**
-   - Workspace label.
-   - “Image library” title.
-   - Subtitle.
-   - **Import images** button.
-3. **Library toolbar**
-   - Current collection title and count.
-   - Supported file-format hint.
-4. **Source tabs**
-   - **Built-in assets**.
-   - **My images**.
-5. **Library filters**
-   - Search field.
-   - Category filter.
-   - Sorting control.
-   - Favorites checkbox.
-6. **Recently used**
-   - Compact recent asset cards for quick preview and placement.
-7. **Manage overlays**
-   - Active-overlay count.
-   - Hide All.
-   - Show All.
-   - Reset Layout.
-   - Restore Previous Session.
-   - Close All.
-   - One row per active overlay with Hide/Show, Click-through, and Close actions.
-8. **Personal tools**
-   - Import category field.
-   - Manage categories button.
-   - These tools appear for My images.
-9. **Image grid**
-   - Thumbnail card per asset.
-   - Asset name, category, favorite star, preview/open action, and personal edit/replace/delete actions.
-10. **Footer**
-    - Local-storage notice.
-    - Current global selector shortcut.
+1. **Title bar** — FloatView brand mark and name, My Images folder shortcut, Settings, minimize, maximize/restore, and close-to-tray controls.
+2. **Navigation sidebar** — Built-in Assets and My Images source tabs, All Assets, categories, Favorites, and the current selector shortcut.
+3. **Asset workspace** — Search, date/name/recent sorting, multi-image import, a recently-used row, and a scrollable adaptive thumbnail grid. The personal-library category and edit tools remain available for My Images.
+4. **Preview panel** — A dedicated right-side panel appears after selecting an asset. It shows the image, category, dimensions, transparency status, target overlay, monitor selector, and Place on Screen/Cancel actions.
+5. **Overlay manager** — Active overlay count, Hide All, Show All, Reset Layout, Restore Previous Session, Close All, and per-overlay controls.
 
-The main window uses dark gradients, restrained purple/blue accent colors, thin borders, rounded cards, compact typography, and hover/focus states. It is not a browser-based presentation; it is the Electron selector window.
+The selector uses warm cream/beige surfaces, forest-green text and actions, muted gold borders, rounded asset cards, refined Segoe UI/Georgia typography, and subtle hover/focus transitions. Sidebar and asset-grid scrolling are independent. The preview checkerboard is scoped to the preview only.
 
-### Preview dialog
+### Preview and placement
 
-Selecting or activating an image opens a preview dialog. It contains:
+Selecting or activating an image updates the preview panel; it does not place the image. The panel contains:
 
 - Asset name and category.
 - A large checkerboard preview frame.
@@ -155,9 +119,15 @@ Selecting or activating an image opens a preview dialog. It contains:
 - **Cancel**.
 - **Place on Screen**.
 
-Preview cancellation does not create an overlay. Clicking **Place on Screen** opens a second confirmation dialog. The overlay is created only after the confirmation is accepted.
+Canceling or clearing the preview does not create an overlay. Clicking **Place on Screen** opens a second confirmation dialog. The overlay is created only after the confirmation is accepted.
 
 The placement confirmation describes the selected asset and, for replacements, the existing overlay ID and filename.
+
+### Startup splash screen
+
+At launch, FloatView creates a separate frameless splash window and initializes the asset catalog, personal library/settings, previous workspace, display system, and selector. The dark forest-green splash uses original FloatView branding, shows the application version, current stage/status, and an accessible progress bar. Progress updates are sent from main-process initialization checkpoints; the interface reaches 100% only after the selector reports its initial load complete. Initialization errors replace the progress view with a useful message and a quit action.
+
+The splash has its own restricted `splash-preload.js` bridge. It does not expose filesystem or general IPC access. Opening/closing the asset preview does not create or reopen the splash.
 
 ### Settings dialog
 
@@ -208,6 +178,7 @@ Clicking the image reveals controls for that overlay only. The controls appear o
 - Lock/Unlock.
 - Stretch/Free stretch.
 - Click-through.
+- Color palette with custom six-digit HEX entry and **Original colors** restoration.
 - Reset size.
 - Reset rotation.
 - Reset opacity.
@@ -359,7 +330,7 @@ Floating overlay windows use:
 - `object-fit: fill` for free-stretch mode.
 - Alpha-preserving source loading and serving.
 
-No checkerboard is added to floating overlays. The checkerboard exists only in the preview dialog. Transparent pixels reveal the desktop or application behind the overlay window.
+No checkerboard is added to floating overlays. The checkerboard exists only in the library preview panel. Transparent pixels reveal the desktop or application behind the overlay window.
 
 JPEG files remain opaque as expected. PNG and supported WEBP alpha should remain transparent. GIF and BMP behavior follows Electron/browser decoding support.
 
@@ -453,7 +424,9 @@ It exposes a narrow `window.floatView` API only. It does not expose:
 
 `renderer/floating.html`, `renderer/floating.css`, and `renderer/floating.js` implement each floating overlay.
 
-The selector and overlay renderer do not receive Node.js access.
+`renderer/splash.html`, `renderer/splash.css`, and `renderer/splash.js` implement the startup view; `splash-preload.js` exposes only progress, error, and quit actions.
+
+The selector, splash, and overlay renderer do not receive Node.js access.
 
 ### BrowserWindow policy
 
@@ -511,10 +484,14 @@ The preload bridge is the only bridge between renderer code and main-process ope
 | --- | --- |
 | `main.js` | Electron main process, windows, IPC, library, tray, shortcuts, persistence, displays |
 | `preload.js` | Secure contextBridge API |
+| `splash-preload.js` | Restricted startup progress/error/quit bridge |
 | `package.json` | npm scripts and electron-builder NSIS configuration |
 | `renderer/index.html` | Main quick-selector UI |
-| `renderer/styles.css` | Main dark desktop UI styles |
+| `renderer/styles.css` | Warm cream and forest-green workspace styles |
 | `renderer/app.js` | Selector state and interactions |
+| `renderer/splash.html` | Startup screen markup |
+| `renderer/splash.css` | Startup screen theme and progress presentation |
+| `renderer/splash.js` | Startup stage/progress/error rendering |
 | `renderer/floating.html` | Floating overlay markup |
 | `renderer/floating.css` | Image-only and control-panel styles |
 | `renderer/floating.js` | Drag, resize, controls, and overlay layout behavior |
@@ -639,7 +616,7 @@ Updates and normal uninstall behavior are not configured to remove Electron user
 
 ## Release status
 
-The Windows x64 installer was built successfully using:
+The Windows x64 installer was rebuilt successfully on 2026-11-28 using:
 
 - Electron 45.5.0.
 - electron-builder 26.18.0.
@@ -660,13 +637,13 @@ C:\Users\ADMIN\Desktop\floatview\dist\FloatView-Setup-1.0.0-x64.exe
 Current output size:
 
 ```text
-121,508,886 bytes
+121,515,137 bytes
 ```
 
 SHA-256:
 
 ```text
-0DF1BB9BE77CB0EA946554E17C1491763C402F2D4A6C661144585DE06316B193
+CC358542D9DD24CF32CA8869BFBC13903BF9FD91B716D10149826AC27726D0DE
 ```
 
 The installer is unsigned because no code-signing certificate was configured. Windows may show an unverified-publisher or SmartScreen warning.
@@ -692,6 +669,7 @@ The Manage overlays interface was added for independent hide/show, click-through
 Advanced controls were added for:
 
 - 10–100% opacity.
+- Optional image tint with color-picker and validated custom HEX input; restoring original colors preserves source alpha.
 - 90-degree rotation.
 - Movement lock.
 - Free stretch.
@@ -851,6 +829,27 @@ Resolution:
 - Only confirmation invokes new-window or replace IPC.
 - Canceling every preview/confirmation stage creates no overlay.
 
+### Problem: The requested preview workflow needed a persistent creative workspace
+
+The earlier selector used a dark, compact library and a modal preview. The redesign reference called for a warm cream/forest-green creative-software layout, a persistent right-side preview, and an original FloatView launch screen.
+
+Resolution:
+
+- Retained the existing library, filters, asset actions, overlay manager, and confirmation flow while restructuring the existing selector into a title bar, source/category sidebar, asset workspace, and preview panel.
+- Kept preview selection separate from placement; placement still requires the existing explicit confirmation.
+- Added a splash window with progress updates tied to actual initialization checkpoints and a selector-ready signal, rather than a timer-driven progress animation.
+- Kept splash communication in a dedicated narrow preload bridge and included it in the packaged application file list.
+
+### Problem: Tinting an image could compound its opacity
+
+Tinting by compositing a colored silhouette over a still-visible source image can make the result appear more opaque than the configured opacity.
+
+Resolution:
+
+- Use the source image as a CSS alpha mask for the tint layer.
+- Hide the original image only while a tint is active and apply the overlay opacity once to the masked tint.
+- Clear the tint to restore the original image and preserve its original alpha.
+
 ### Problem: Cross-realm test objects caused strict assertion failures
 
 The Electron smoke test runs `main.js` inside a VM context. Objects returned from IPC can have a different JavaScript realm/prototype, so strict deep equality can report “Values have the same structure but are not reference-equal.”
@@ -912,9 +911,15 @@ JavaScript syntax checks were run for:
 
 - `main.js`.
 - `preload.js`.
+- `splash-preload.js`.
+- `renderer/app.js`.
 - `renderer/floating.js`.
+- `renderer/splash.js`.
 - `test/overlay-smoke.js`.
 - `test/floating-controls.js`.
+- `test/selector-workflow.js`.
+
+The splash startup handshake, secure splash window settings, selector-ready transition, tint validation/restoration, and tint persistence through overlay restoration are covered by the automated smoke tests. The redesigned interface has not yet been visually exercised in a live Electron window; real Windows display, transparency, tray, and installer behavior remain manual validation items below.
 
 ### Installer build passed
 
@@ -957,10 +962,11 @@ The previous packaged-app smoke attempt did not produce a visible FloatView wind
 ### Basic startup
 
 1. Run `npm start`.
-2. Confirm the selector opens.
-3. Confirm no overlay is placed automatically.
-4. Confirm the tray icon appears.
-5. Close the selector and confirm FloatView stays running in the tray.
+2. Confirm the FloatView splash appears and shows initialization stages.
+3. Confirm the selector opens after the initial library and workspace load.
+4. Confirm no overlay is placed automatically.
+5. Confirm the tray icon appears.
+6. Close the selector and confirm FloatView stays running in the tray.
 
 ### Import and library
 
@@ -976,7 +982,7 @@ The previous packaged-app smoke attempt did not produce a visible FloatView wind
 ### Preview and placement
 
 1. Click a built-in asset.
-2. Confirm a preview dialog opens.
+2. Confirm the right-side preview panel opens.
 3. Confirm no overlay is created.
 4. Cancel and confirm no overlay exists.
 5. Reopen the preview.

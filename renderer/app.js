@@ -1,4 +1,5 @@
 const importButton = document.querySelector('#import-button');
+const previewPanel = document.querySelector('#preview-panel');
 const emptyImportButton = document.querySelector('#empty-import-button');
 const retryButton = document.querySelector('#retry-button');
 const loadingState = document.querySelector('#loading-state');
@@ -26,7 +27,6 @@ const resetOverlayLayoutButton = document.querySelector('#reset-overlay-layout')
 const restorePreviousSessionButton = document.querySelector('#restore-previous-session');
 const closeAllOverlaysButton = document.querySelector('#close-all-overlays');
 const personalTools = document.querySelector('#personal-tools');
-const previewDialog = document.querySelector('#preview-dialog');
 const placementConfirmation = document.querySelector('#placement-confirmation');
 const previewImage = document.querySelector('#preview-image');
 const favoritesOnly = document.querySelector('#favorites-only');
@@ -54,16 +54,32 @@ let selectedAssetId;
 let editingImage;
 
 importButton.addEventListener('click', importImages);
+document.querySelector('#open-assets-folder').addEventListener('click', async () => {
+  try {
+    const error = await window.floatView.openAssetsFolder();
+    if (error) throw new Error(error);
+  } catch (error) {
+    console.error('Unable to open the personal assets folder:', error);
+    showError(error.message || 'The personal assets folder could not be opened.');
+  }
+});
+document.querySelector('#minimize-window').addEventListener('click', () => controlSelectorWindow('minimize'));
+document.querySelector('#maximize-window').addEventListener('click', () => controlSelectorWindow('toggle-maximize'));
+document.querySelector('#close-window').addEventListener('click', () => controlSelectorWindow('close'));
 emptyImportButton.addEventListener('click', importImages);
 retryButton.addEventListener('click', loadImages);
 searchInput.addEventListener('input', renderImages);
-categoryFilter.addEventListener('change', renderImages);
+categoryFilter.addEventListener('change', () => {
+  favoritesOnly.checked = false;
+  updateCategoryNavigationSelection(categoryFilter.value);
+  renderImages();
+});
 sortOrder.addEventListener('change', renderImages);
 favoritesOnly.addEventListener('change', renderImages);
 document.querySelector('#builtins-tab').addEventListener('click', () => setSource('builtin'));
 document.querySelector('#personal-tab').addEventListener('click', () => setSource('personal'));
-document.querySelector('#close-preview').addEventListener('click', () => previewDialog.close());
-document.querySelector('#cancel-preview').addEventListener('click', () => previewDialog.close());
+document.querySelector('#close-preview').addEventListener('click', clearPreview);
+document.querySelector('#cancel-preview').addEventListener('click', clearPreview);
 document.querySelector('#preview-place-button').addEventListener('click', showPlacementConfirmation);
 document.querySelector('#cancel-placement').addEventListener('click', () => placementConfirmation.close());
 document.querySelector('#confirm-placement').addEventListener('click', placeSelectedImage);
@@ -96,7 +112,6 @@ closeAllOverlaysButton.addEventListener('click', () => runOverlayManagerAction(
   () => window.floatView.closeAllOverlays()
 ));
 document.addEventListener('keydown', handleSelectorKeyboard);
-previewDialog.addEventListener('close', () => { selectedPreviewImage = undefined; });
 document.querySelector('#dismiss-error').addEventListener('click', () => {
   errorNotice.hidden = true;
 });
@@ -116,6 +131,9 @@ if (typeof window.floatView.onOverlaysChanged === 'function') {
     overlays = updatedOverlays;
     renderOverlayTargets();
   });
+}
+if (typeof window.floatView.onSelectorMaximizedChanged === 'function') {
+  window.floatView.onSelectorMaximizedChanged(updateMaximizeButton);
 }
 
 loadImages();
@@ -147,6 +165,14 @@ async function loadImages() {
     console.error('Unable to load the image library:', error);
     document.querySelector('#load-error-message').textContent = error.message || 'Check your application data and try again.';
     setView('load-error');
+  } finally {
+    if (typeof window.floatView.selectorReady === 'function') {
+      try {
+        await window.floatView.selectorReady();
+      } catch (error) {
+        console.error('Unable to finish application startup:', error);
+      }
+    }
   }
 }
 
@@ -200,6 +226,7 @@ function setSource(source) {
   document.querySelector('#collection-title').textContent = source === 'builtin' ? 'Built-in assets' : 'My images';
   personalTools.hidden = source !== 'personal';
   updateCategoryOptions();
+  updateCategoryNavigation();
   renderImages();
 }
 
@@ -209,6 +236,51 @@ function updateCategoryOptions() {
   categoryFilter.replaceChildren(new Option('All categories', 'all'));
   for (const category of sourceCategories) categoryFilter.add(new Option(category, category));
   categoryFilter.value = sourceCategories.includes(previousCategory) ? previousCategory : 'all';
+}
+
+function updateCategoryNavigation() {
+  const navigation = document.querySelector('#category-navigation');
+  const categoriesForSource = categories[activeSource];
+  const entries = [
+    { category: 'all', label: 'All Assets', icon: '▦' },
+    ...categoriesForSource.map((category) => ({
+      category,
+      label: category,
+      icon: category === 'Logos' ? '◉' : category === 'Watermarks' ? '♙' : category === 'Icons' ? '⌘' : category === 'Graphics' ? '⚒' : '▧'
+    })),
+    { category: 'favorites', label: 'Favorites', icon: '♡' }
+  ];
+  navigation.replaceChildren(...entries.map((entry) => {
+    const button = document.createElement('button');
+    button.className = 'category-link';
+    button.type = 'button';
+    button.dataset.category = entry.category;
+    const icon = document.createElement('span');
+    icon.className = 'nav-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = entry.icon;
+    const label = document.createElement('span');
+    label.textContent = entry.label;
+    button.append(icon, label);
+    button.addEventListener('click', () => {
+      favoritesOnly.checked = entry.category === 'favorites';
+      categoryFilter.value = entry.category === 'favorites' ? 'all' : entry.category;
+      updateCategoryNavigationSelection(entry.category);
+      renderImages();
+    });
+    return button;
+  }));
+  updateCategoryNavigationSelection(favoritesOnly.checked ? 'favorites' : categoryFilter.value || 'all');
+}
+
+function updateCategoryNavigationSelection(category) {
+  const navigation = document.querySelector('#category-navigation');
+  for (const button of navigation.children) {
+    const active = button.dataset.category === category;
+    button.classList.toggle('is-active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
 }
 
 function renderImages() {
@@ -239,6 +311,9 @@ function renderImages() {
   assetButtons = [];
   imageCount.textContent = visibleImages.length.toString();
   imageGrid.replaceChildren(...visibleImages.map(createImageCard));
+  for (const card of imageGrid.children) {
+    card.classList.toggle('is-selected', Boolean(selectedPreviewImage && card.dataset.assetId === selectedPreviewImage.id));
+  }
   setView(visibleImages.length === 0 ? 'empty' : 'grid');
   document.querySelector('#empty-state h3').textContent = currentImages.length === 0
     ? (activeSource === 'personal' ? 'Your personal library is empty' : 'No built-in assets found')
@@ -252,6 +327,7 @@ function renderImages() {
 function createImageCard(image, index) {
   const card = document.createElement('article');
   card.className = 'image-card';
+  card.dataset.assetId = image.id;
 
   const preview = document.createElement('button');
   preview.className = 'image-preview';
@@ -508,12 +584,15 @@ function updateGridSelection(index) {
 function handleSelectorKeyboard(event) {
   if (event.key === 'Escape') {
     if (
-      previewDialog.open ||
       placementConfirmation.open ||
       shortcutSettingsDialog.open ||
       assetEditDialog.open ||
       categoryManagerDialog.open
     ) return;
+    if (!previewPanel.hidden) {
+      clearPreview();
+      return;
+    }
     window.floatView.hideSelector().catch((error) => {
       console.error('Unable to hide the selector:', error);
       showError(error.message || 'The selector could not be hidden.');
@@ -521,7 +600,7 @@ function handleSelectorKeyboard(event) {
     return;
   }
   if (
-    previewDialog.open ||
+    !previewPanel.hidden ||
     placementConfirmation.open ||
     shortcutSettingsDialog.open ||
     assetEditDialog.open ||
@@ -622,23 +701,41 @@ function formatShortcut(accelerator) {
 }
 
 function updateToggleShortcutLabel(accelerator) {
-  const label = formatShortcut(accelerator);
-  document.querySelector('#toggle-shortcut-label').textContent = label;
-  document.querySelector('#footer-toggle-shortcut').textContent = label;
+  document.querySelector('#sidebar-toggle-shortcut').textContent = formatShortcut(accelerator);
+}
+
+async function controlSelectorWindow(action) {
+  try {
+    const state = await window.floatView.controlSelectorWindow(action);
+    updateMaximizeButton(state.maximized);
+  } catch (error) {
+    console.error(`Unable to ${action} the selector window:`, error);
+    showError(error.message || 'The selector window could not be updated.');
+  }
+}
+
+function updateMaximizeButton(maximized) {
+  const button = document.querySelector('#maximize-window');
+  button.title = maximized ? 'Restore' : 'Maximize';
+  button.setAttribute('aria-label', maximized ? 'Restore' : 'Maximize');
+  button.setAttribute('aria-pressed', String(maximized));
 }
 
 function showPreview(image) {
   selectedPreviewImage = image;
+  previewPanel.hidden = false;
   document.querySelector('#preview-title').textContent = image.filename;
   document.querySelector('#preview-category').textContent = `${image.category} · ${image.source === 'builtin' ? 'Built-in asset' : 'My image'}`;
   previewImage.alt = image.filename;
   previewImage.src = image.src;
   previewMetadata.textContent = 'Reading image dimensions and transparency…';
   populatePreviewDisplays(displays);
-  if (!previewDialog.open) previewDialog.showModal();
+  for (const card of imageGrid.children) {
+    card.classList.toggle('is-selected', card.dataset.assetId === image.id);
+  }
   window.floatView.getDisplays().then((availableDisplays) => {
     displays = availableDisplays;
-    if (previewDialog.open && selectedPreviewImage && selectedPreviewImage.id === image.id) {
+    if (!previewPanel.hidden && selectedPreviewImage && selectedPreviewImage.id === image.id) {
       populatePreviewDisplays(displays);
     }
   }).catch((error) => {
@@ -656,6 +753,12 @@ function showPreview(image) {
       previewMetadata.textContent = `Image details are unavailable: ${error.message || 'Unknown image error.'}`;
     }
   });
+}
+
+function clearPreview() {
+  selectedPreviewImage = undefined;
+  previewPanel.hidden = true;
+  for (const card of imageGrid.children) card.classList.remove('is-selected');
 }
 
 function renderRecentImages() {
@@ -783,7 +886,7 @@ async function placeSelectedImage() {
     if (targetId) await window.floatView.replaceOverlay(targetId, image.id);
     else await window.floatView.openFloatingImage(image.id, previewDisplaySelect.value || undefined);
     placementConfirmation.close();
-    previewDialog.close();
+    clearPreview();
     await refreshRecentAndOverlays();
   } catch (error) {
     console.error('Unable to place image on screen:', error);

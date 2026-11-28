@@ -248,6 +248,20 @@ test('floating controls preserve proportions and keep overlay interactions indep
   assert.equal(image.style.opacity, '0.5');
   assert.equal(document.querySelector('#opacity-value').value, '50%');
 
+  const tintPicker = document.querySelector('#tint-picker');
+  const tintLayer = document.querySelector('#tint-layer');
+  tintPicker.value = '#2B644B';
+  await tintPicker.dispatch('input');
+  assert.equal(state.tintColor, '#2B644B');
+  assert.equal(image.style.opacity, '0', 'tint rendering avoids compositing the original image twice');
+  assert.equal(tintLayer.hidden, false);
+  assert.equal(tintLayer.style.maskImage, `url("${image.src}")`, 'tint uses the original image alpha as its mask');
+  assert.equal(tintLayer.style.opacity, '0.5', 'tint opacity follows the saved overlay opacity');
+  await document.querySelector('#restore-colors-button').dispatch('click');
+  assert.equal(state.tintColor, null);
+  assert.equal(image.style.opacity, '0.5', 'restoring original colors restores the original image');
+  assert.equal(tintLayer.hidden, true);
+
   await document.querySelector('#click-through-button').dispatch('click');
   assert.equal(state.clickThrough, true);
   assert.equal(image.style.opacity, '0.5', 'click-through does not reset or replace image opacity');

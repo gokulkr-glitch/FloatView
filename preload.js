@@ -13,6 +13,13 @@ contextBridge.exposeInMainWorld('floatView', {
   deleteImage: (id) => ipcRenderer.invoke('library:delete-image', id),
   getImageDetails: (id) => ipcRenderer.invoke('library:get-image-details', id),
   getDisplays: () => ipcRenderer.invoke('window:list-displays'),
+  openAssetsFolder: () => ipcRenderer.invoke('window:open-assets-folder'),
+  controlSelectorWindow: (action) => ipcRenderer.invoke('window:control-selector', action),
+  selectorReady: () => ipcRenderer.invoke('window:selector-ready'),
+  onSelectorMaximizedChanged: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('A window state callback is required.');
+    ipcRenderer.on('window:maximized-changed', (_event, maximized) => callback(maximized));
+  },
   setOverlayVisible: (overlayId, visible) => ipcRenderer.invoke('window:set-overlay-visible', overlayId, visible),
   setOverlayClickThrough: (overlayId, enabled) => ipcRenderer.invoke('window:set-overlay-click-through', overlayId, enabled),
   setAllOverlaysVisible: (visible) => ipcRenderer.invoke('window:set-all-overlays-visible', visible),

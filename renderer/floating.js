@@ -1,6 +1,7 @@
 const overlayElement = document.querySelector('.overlay');
 const imageElement = document.querySelector('#image');
 const imageStage = document.querySelector('#image-stage');
+const tintLayer = document.querySelector('#tint-layer');
 const controlsElement = document.querySelector('.overlay-controls');
 const hideControlsButton = document.querySelector('#hide-controls-button');
 const loadingElement = document.querySelector('#loading');
@@ -12,6 +13,8 @@ const rotateCounterclockwiseButton = document.querySelector('#rotate-countercloc
 const lockButton = document.querySelector('#lock-button');
 const stretchButton = document.querySelector('#stretch-button');
 const clickThroughButton = document.querySelector('#click-through-button');
+const tintPicker = document.querySelector('#tint-picker');
+const tintHexInput = document.querySelector('#tint-hex');
 const resizeHandles = [
   document.querySelector('#resize-top-left'),
   document.querySelector('#resize-top-right'),
@@ -23,6 +26,7 @@ let rotation = 0;
 let freeStretch = false;
 let locked = false;
 let clickThrough = false;
+let tintColor = null;
 let controlsVisible = false;
 let controlsRequestId = 0;
 let moveGesture;
@@ -47,6 +51,21 @@ rotateCounterclockwiseButton.addEventListener('click', () => updateSetting('rota
 lockButton.addEventListener('click', () => updateSetting('locked', !locked));
 stretchButton.addEventListener('click', () => updateSetting('freeStretch', !freeStretch));
 clickThroughButton.addEventListener('click', () => updateSetting('clickThrough', !clickThrough));
+tintPicker.addEventListener('input', () => updateSetting('tintColor', tintPicker.value.toUpperCase()));
+tintHexInput.addEventListener('change', () => {
+  const value = tintHexInput.value.trim();
+  if (!value) {
+    updateSetting('tintColor', null);
+    return;
+  }
+  if (!/^#[0-9a-f]{6}$/i.test(value)) {
+    showError('Enter a HEX color in the format #RRGGBB.');
+    renderSettings();
+    return;
+  }
+  updateSetting('tintColor', value.toUpperCase());
+});
+document.querySelector('#restore-colors-button').addEventListener('click', () => updateSetting('tintColor', null));
 document.querySelector('#reset-size-button').addEventListener('click', () => runOverlayAction(async () => {
   await window.floatView.resetOverlaySize();
   renderImageGeometry();
@@ -59,6 +78,7 @@ document.querySelector('#reset-button').addEventListener('click', () => runOverl
   rotation = 0;
   freeStretch = false;
   clickThrough = false;
+  tintColor = null;
   renderSettings();
 }));
 
@@ -88,12 +108,14 @@ window.floatView.getOverlayImage().then((overlay) => {
   locked = overlay.locked;
   clickThrough = overlay.clickThrough;
   freeStretch = overlay.freeStretch;
+  tintColor = overlay.tintColor || null;
   renderSettings();
 
   imageElement.alt = overlay.image.filename;
   imageElement.addEventListener('load', () => {
     loadingElement.hidden = true;
     imageElement.hidden = false;
+    renderSettings();
     renderImageGeometry();
   }, { once: true });
   imageElement.addEventListener('error', () => showError('The image file could not be displayed.'), { once: true });
@@ -111,6 +133,7 @@ async function updateSetting(setting, value) {
     if (setting === 'locked') locked = result.value;
     if (setting === 'freeStretch') freeStretch = result.value;
     if (setting === 'clickThrough') clickThrough = result.value;
+    if (setting === 'tintColor') tintColor = result.value;
     renderSettings();
     if (setting === 'rotation') refreshControlsLayout();
   } catch (error) {
@@ -323,7 +346,7 @@ async function runOverlayAction(action) {
 function renderSettings() {
   opacityInput.value = String(opacity);
   opacityValue.value = `${Math.round(opacity * 100)}%`;
-  imageElement.style.opacity = String(opacity);
+  imageElement.style.opacity = String(tintColor ? 0 : opacity);
   imageElement.style.transform = `rotate(${rotation}deg)`;
   imageElement.style.objectFit = freeStretch ? 'fill' : 'contain';
   renderImageGeometry();
@@ -333,6 +356,19 @@ function renderSettings() {
   stretchButton.textContent = freeStretch ? 'Free stretch' : 'Stretch';
   clickThroughButton.setAttribute('aria-pressed', String(clickThrough));
   clickThroughButton.textContent = clickThrough ? 'Click-through on' : 'Click-through';
+  tintHexInput.value = tintColor || '';
+  if (tintColor) tintPicker.value = tintColor;
+  tintLayer.hidden = !tintColor;
+  if (tintColor) {
+    tintLayer.style.backgroundColor = tintColor;
+    tintLayer.style.maskImage = `url("${imageElement.src}")`;
+    tintLayer.style.webkitMaskImage = `url("${imageElement.src}")`;
+  } else {
+    tintLayer.style.maskImage = '';
+    tintLayer.style.webkitMaskImage = '';
+  }
+  tintLayer.style.opacity = String(opacity);
+  tintLayer.style.transform = `rotate(${rotation}deg)`;
 }
 
 async function beginResize(event, handle) {
@@ -470,11 +506,20 @@ function renderImageGeometry() {
   if (freeStretch) {
     imageElement.style.width = `${availableWidth}px`;
     imageElement.style.height = `${availableHeight}px`;
+    positionTintLayer(availableWidth, availableHeight, stageWidth, stageHeight);
     return;
   }
   const scale = Math.min(availableWidth / imageElement.naturalWidth, availableHeight / imageElement.naturalHeight);
   imageElement.style.width = `${imageElement.naturalWidth * scale}px`;
   imageElement.style.height = `${imageElement.naturalHeight * scale}px`;
+  positionTintLayer(Number.parseFloat(imageElement.style.width), Number.parseFloat(imageElement.style.height), stageWidth, stageHeight);
+}
+
+function positionTintLayer(width, height, stageWidth, stageHeight) {
+  tintLayer.style.width = `${width}px`;
+  tintLayer.style.height = `${height}px`;
+  tintLayer.style.left = `${(stageWidth - width) / 2}px`;
+  tintLayer.style.top = `${(stageHeight - height) / 2}px`;
 }
 
 function showError(message) {

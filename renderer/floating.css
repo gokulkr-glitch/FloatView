@@ -161,3 +161,54 @@ body { color: #eef0f7; }
 .resize-bottom-right::after { right: 3px; bottom: 3px; border-width: 0 2px 2px 0; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
+
+:root {
+  color-scheme: light;
+  --overlay-forest: #10251b;
+  --overlay-cream: #f5efd9;
+  --overlay-gold: #b7a16a;
+}
+
+body { color: var(--overlay-forest); }
+.overlay-controls {
+  border-color: rgba(130, 110, 63, 0.72);
+  border-radius: 8px;
+  background: var(--overlay-cream);
+  box-shadow: 0 8px 26px rgba(13, 25, 17, 0.22);
+  color: var(--overlay-forest);
+}
+.drag-handle { color: #7d693b; }
+#image-name { color: var(--overlay-forest); }
+.control-button {
+  border-color: rgba(16, 37, 27, 0.2);
+  background: rgba(16, 37, 27, 0.07);
+  color: var(--overlay-forest);
+}
+.control-button:hover, .control-button[aria-pressed="true"] { border-color: var(--overlay-forest); background: rgba(16, 37, 27, 0.14); }
+.close-button { background: transparent; color: var(--overlay-forest); }
+.close-button:hover { background: #a73543; color: #fff; }
+.opacity-control, .opacity-control output { color: var(--overlay-forest); }
+.opacity-control input { accent-color: var(--overlay-forest); }
+.hide-controls-button { border-color: var(--overlay-forest); background: var(--overlay-forest); color: var(--overlay-cream); }
+.shortcut-note { color: #706b58; }
+.resize-handle::after { border-color: var(--overlay-forest); filter: drop-shadow(0 1px 2px rgba(255, 247, 217, 0.9)); }
+.image-stage::after { border-color: var(--overlay-gold) !important; }
+.palette-control { min-height: 26px; display: inline-flex; align-items: center; gap: 5px; color: var(--overlay-forest); font-size: 10px; white-space: nowrap; }
+.palette-control input[type="color"] { width: 25px; height: 23px; padding: 2px; border: 1px solid rgba(16, 37, 27, 0.25); border-radius: 5px; background: var(--overlay-cream); cursor: pointer; }
+.palette-control input[type="text"] { width: 66px; height: 24px; padding: 0 5px; border: 1px solid rgba(16, 37, 27, 0.2); border-radius: 5px; background: #fff9e9; color: var(--overlay-forest); font: 10px Consolas, monospace; }
+.tint-layer {
+  position: absolute;
+  z-index: 1;
+  background-color: var(--overlay-forest);
+  background-image: none;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: 100% 100%;
+  pointer-events: none;
+}
+.image-stage { isolation: isolate; }
+#image { position: relative; z-index: 0; }
+.overlay-controls { z-index: 10; }

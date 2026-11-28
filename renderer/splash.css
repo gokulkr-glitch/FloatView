@@ -1,0 +1,75 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", sans-serif;
+  color: #eee8d1;
+  background: #0d1b14;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(100, 126, 78, 0.19), transparent 40%),
+    linear-gradient(145deg, #102019, #08120e 70%);
+  -webkit-app-region: drag;
+}
+
+.splash {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(204, 183, 120, 0.38);
+  background: radial-gradient(circle at 50% 44%, rgba(203, 185, 128, 0.045), transparent 42%);
+}
+
+.brand, .loading, .startup-error, .splash-footer {
+  position: absolute;
+  z-index: 1;
+  text-align: center;
+}
+
+.brand { top: 89px; }
+.brand-mark {
+  width: 74px;
+  height: 74px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 15px;
+  border: 1px solid rgba(214, 194, 135, 0.64);
+  border-radius: 22px;
+  background: linear-gradient(145deg, #e5d6a5, #bba565);
+  box-shadow: 0 0 60px rgba(202, 177, 104, 0.17), inset 0 1px rgba(255,255,255,0.65);
+}
+.brand-mark svg { width: 47px; height: 47px; fill: #102017; }
+.brand-name { margin: 0; color: #f0ead4; font-family: Georgia, serif; font-size: 30px; letter-spacing: -0.5px; }
+.brand-caption { margin: 8px 0 0; color: #b6a879; font-size: 9px; font-weight: 700; letter-spacing: 2.4px; }
+
+.loading { right: 70px; bottom: 80px; left: 70px; }
+.progress-labels { display: flex; justify-content: space-between; gap: 12px; color: #e7dfc3; font-family: Georgia, serif; font-size: 14px; }
+.progress-labels span:last-child { color: #beae7a; font-family: "Segoe UI", sans-serif; font-size: 11px; }
+.progress-track { height: 4px; overflow: hidden; margin-top: 13px; border-radius: 5px; background: rgba(224, 212, 171, 0.15); }
+.progress-value { width: 5%; height: 100%; display: block; border-radius: inherit; background: linear-gradient(90deg, #9b8956, #e0d19f); box-shadow: 0 0 12px rgba(219, 194, 121, 0.35); transition: width 240ms ease; }
+.loading > p { margin: 9px 0 0; color: #9c9b82; font-size: 10px; text-align: left; }
+.startup-error { right: 55px; bottom: 60px; left: 55px; }
+.startup-error[hidden] { display: none; }
+.error-title { margin: 0; color: #f1e7ca; font-family: Georgia, serif; font-size: 19px; }
+.startup-error p:nth-child(2) { max-height: 65px; overflow: auto; margin: 10px 0 13px; color: #c3bca5; font-size: 11px; line-height: 1.5; }
+.startup-error button { padding: 8px 14px; border: 1px solid rgba(215, 195, 139, 0.4); border-radius: 7px; background: #17251b; color: #e8ddb9; cursor: pointer; -webkit-app-region: no-drag; }
+.splash-footer { right: 22px; bottom: 16px; left: 22px; display: flex; justify-content: space-between; color: #798373; font-size: 9px; }
+.sparkle { position: absolute; right: 31px; bottom: 42px; color: rgba(219, 203, 155, 0.38); font-size: 32px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-value { transition: none; }
+}

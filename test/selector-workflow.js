@@ -17,7 +17,8 @@ class MockElement {
     this.disabled = false;
     this.classList = {
       toggle: (name, enabled) => this.attributes.set(`class:${name}`, enabled),
-      add: (name) => this.attributes.set(`class:${name}`, true)
+      add: (name) => this.attributes.set(`class:${name}`, true),
+      remove: (name) => this.attributes.delete(`class:${name}`)
     };
   }
 
@@ -41,6 +42,7 @@ class MockElement {
   append(...children) { this.children.push(...children); }
   add(option) { this.options.push(option); if (!this.value) this.value = option.value || ''; }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  removeAttribute(name) { this.attributes.delete(name); }
   showModal() { this.open = true; }
   close() {
     this.open = false;
@@ -62,6 +64,7 @@ test('asset selection previews first and places only after explicit confirmation
     querySelector(selector) {
       if (!elements.has(selector)) {
         const element = new MockElement(selector);
+        if (selector === '#preview-panel') element.hidden = true;
         element.document = document;
         elements.set(selector, element);
       }
@@ -110,6 +113,8 @@ test('asset selection previews first and places only after explicit confirmation
     getPreviousSession: async () => ({ available: false, count: 0 }),
     getDisplays: async () => [{ id: 1, label: 'Primary', scaleFactor: 1 }],
     getImageDetails: async () => ({ width: 120, height: 80, hasTransparency: true }),
+    openAssetsFolder: async () => '',
+    controlSelectorWindow: async () => ({ maximized: false }),
     createCategory: async (name) => {
       personalCategories.push(name.trim());
       return [...personalCategories];
@@ -177,7 +182,7 @@ test('asset selection previews first and places only after explicit confirmation
   }, { filename: rendererPath });
 
   await new Promise((resolve) => setImmediate(resolve));
-  const previewDialog = document.querySelector('#preview-dialog');
+  const previewPanel = document.querySelector('#preview-panel');
   const confirmation = document.querySelector('#placement-confirmation');
   const previewOverlaySelect = document.querySelector('#preview-overlay-select');
   const imageGrid = document.querySelector('#image-grid');
@@ -194,28 +199,28 @@ test('asset selection previews first and places only after explicit confirmation
   assert.equal(prevented, true);
   assert.equal(document.activeElement.assetId, secondImage.id, 'arrow keys move focus through the asset grid');
   await document.dispatch('keydown', { key: 'Enter', preventDefault() {} });
-  assert.equal(previewDialog.open, true, 'Enter previews the focused asset');
+  assert.equal(previewPanel.hidden, false, 'Enter previews the focused asset');
   assert.equal(document.querySelector('#preview-title').textContent, secondImage.filename);
   await document.querySelector('#cancel-preview').dispatch('click');
 
   await recentGrid.children[0].dispatch('click');
-  assert.equal(previewDialog.open, true);
+  assert.equal(previewPanel.hidden, false);
   assert.equal(calls.length, 0, 'recent selection only opens a preview');
   await document.querySelector('#cancel-preview').dispatch('click');
-  assert.equal(previewDialog.open, false);
+  assert.equal(previewPanel.hidden, true);
   assert.equal(calls.length, 0, 'cancelling the preview does not create an overlay');
 
   await imageGrid.children[0].children[0].dispatch('click');
   await document.querySelector('#preview-place-button').dispatch('click');
   assert.equal(confirmation.open, true);
   await document.querySelector('#cancel-placement').dispatch('click');
-  assert.equal(previewDialog.open, true, 'canceling confirmation returns to preview');
+  assert.equal(previewPanel.hidden, false, 'canceling confirmation returns to preview');
   assert.equal(calls.length, 0, 'cancelling confirmation does not create an overlay');
 
   await document.querySelector('#preview-place-button').dispatch('click');
   await document.querySelector('#confirm-placement').dispatch('click');
   assert.deepEqual(calls, [['open', image.id]]);
-  assert.equal(previewDialog.open, false);
+  assert.equal(previewPanel.hidden, true);
   assert.equal(confirmation.open, false);
   assert.equal(overlayList.children.length, 1, 'placed overlays appear in the manager');
   assert.equal(overlayList.children[0].dataset.overlayId, 'overlay-one-uuid');
