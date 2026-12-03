@@ -15,6 +15,20 @@ const stretchButton = document.querySelector('#stretch-button');
 const clickThroughButton = document.querySelector('#click-through-button');
 const tintPicker = document.querySelector('#tint-picker');
 const tintHexInput = document.querySelector('#tint-hex');
+const colorEditorToggle = document.querySelector('#color-editor-toggle');
+const colorEditorPanel = document.querySelector('#color-editor');
+const editorCanvas = document.querySelector('#editor-canvas');
+const editPreviewCanvas = document.querySelector('#edit-preview-canvas');
+const editorFilename = document.querySelector('#editor-filename');
+const editorError = document.querySelector('#editor-error');
+const editorPalette = document.querySelector('#editor-palette');
+const editorColorPicker = document.querySelector('#editor-color-picker');
+const editorHexInput = document.querySelector('#editor-hex');
+const editorRgbInputs = [
+  document.querySelector('#editor-red'),
+  document.querySelector('#editor-green'),
+  document.querySelector('#editor-blue')
+];
 const resizeHandles = [
   document.querySelector('#resize-top-left'),
   document.querySelector('#resize-top-right'),
@@ -35,6 +49,17 @@ let moveUpdateInProgress = false;
 let resizeGesture;
 let pendingResizeBounds;
 let resizeUpdateInProgress = false;
+let originalImageSource;
+let editorOriginalPixels;
+let editorWorkingPixels;
+let editorHistory;
+let editorCurrentTool = 'tint';
+let editorActiveSlot = 'primary';
+let editorColors = { primary: '#10251B', secondary: '#FFFFFF' };
+let editorBrushGesture;
+let editorCanvasContext;
+let editPreviewContext;
+let editorIsOpen = false;
 
 document.querySelector('#close-button').addEventListener('click', () => runOverlayAction(
   () => window.floatView.closeOverlay()
@@ -66,6 +91,31 @@ tintHexInput.addEventListener('change', () => {
   updateSetting('tintColor', value.toUpperCase());
 });
 document.querySelector('#restore-colors-button').addEventListener('click', () => updateSetting('tintColor', null));
+colorEditorToggle.addEventListener('click', toggleColorEditor);
+document.querySelector('#color1-select').addEventListener('click', () => selectEditorColorSlot('primary'));
+document.querySelector('#color2-select').addEventListener('click', () => selectEditorColorSlot('secondary'));
+editorColorPicker.addEventListener('input', () => setEditorColor(editorColorPicker.value));
+editorHexInput.addEventListener('change', updateEditorColorFromHex);
+for (const input of editorRgbInputs) input.addEventListener('change', updateEditorColorFromRgb);
+document.querySelectorAll('.editor-tool').forEach((button) => {
+  button.addEventListener('click', () => chooseEditorTool(button.dataset.tool));
+});
+document.querySelector('#editor-tolerance').addEventListener('input', (event) => {
+  document.querySelector('#editor-tolerance-value').value = event.target.value;
+});
+document.querySelector('#editor-brush-size').addEventListener('input', (event) => {
+  document.querySelector('#editor-brush-size-value').value = `${event.target.value} px`;
+});
+document.querySelector('#editor-undo').addEventListener('click', undoEditorChange);
+document.querySelector('#editor-redo').addEventListener('click', redoEditorChange);
+document.querySelector('#editor-reset').addEventListener('click', resetEditorImage);
+document.querySelector('#editor-cancel').addEventListener('click', () => closeColorEditor(true));
+document.querySelector('#editor-save-copy').addEventListener('click', () => saveEditedImage(false));
+document.querySelector('#editor-apply').addEventListener('click', () => saveEditedImage(true));
+editorCanvas.addEventListener('pointerdown', beginEditorPointer);
+editorCanvas.addEventListener('pointermove', updateEditorPointer);
+editorCanvas.addEventListener('pointerup', endEditorPointer);
+editorCanvas.addEventListener('pointercancel', endEditorPointer);
 document.querySelector('#reset-size-button').addEventListener('click', () => runOverlayAction(async () => {
   await window.floatView.resetOverlaySize();
   renderImageGeometry();
@@ -112,6 +162,7 @@ window.floatView.getOverlayImage().then((overlay) => {
   renderSettings();
 
   imageElement.alt = overlay.image.filename;
+  originalImageSource = overlay.image.src;
   imageElement.addEventListener('load', () => {
     loadingElement.hidden = true;
     imageElement.hidden = false;
@@ -119,6 +170,7 @@ window.floatView.getOverlayImage().then((overlay) => {
     renderImageGeometry();
   }, { once: true });
   imageElement.addEventListener('error', () => showError('The image file could not be displayed.'), { once: true });
+  imageElement.crossOrigin = 'anonymous';
   imageElement.src = overlay.image.src;
 }).catch((error) => {
   console.error('Unable to load floating image:', error);
@@ -184,6 +236,7 @@ function setControlsDomVisibility(visible) {
 }
 
 function hideControls(updateMain = true) {
+  if (editorIsOpen) closeColorEditor(true, false);
   const wasVisible = controlsVisible;
   controlsVisible = false;
   const requestId = ++controlsRequestId;
@@ -367,8 +420,391 @@ function renderSettings() {
     tintLayer.style.maskImage = '';
     tintLayer.style.webkitMaskImage = '';
   }
+  if (editorIsOpen) tintLayer.hidden = true;
   tintLayer.style.opacity = String(opacity);
   tintLayer.style.transform = `rotate(${rotation}deg)`;
+}
+
+function toggleColorEditor() {
+  if (editorIsOpen) {
+    closeColorEditor(true);
+    return;
+  }
+  openColorEditor();
+}
+
+function openColorEditor() {
+  try {
+    if (!window.FloatViewColorEditorCore) throw new Error('The image editing tools could not be loaded.');
+    const width = imageElement.naturalWidth;
+    const height = imageElement.naturalHeight;
+    if (!width || !height || width * height > 24000000) {
+      throw new Error('This image is unavailable or exceeds the 24-megapixel editor limit.');
+    }
+    editorCanvas.width = width;
+    editorCanvas.height = height;
+    const previewScale = Math.min(4, 500 / width, 220 / height);
+    editorCanvas.style.width = `${Math.max(1, width * previewScale)}px`;
+    editorCanvas.style.height = `${Math.max(1, height * previewScale)}px`;
+    editorCanvasContext = editorCanvas.getContext('2d', { willReadFrequently: true });
+    editPreviewCanvas.width = width;
+    editPreviewCanvas.height = height;
+    editPreviewContext = editPreviewCanvas.getContext('2d');
+    editorCanvasContext.clearRect(0, 0, width, height);
+    editorCanvasContext.drawImage(imageElement, 0, 0, width, height);
+    editorOriginalPixels = editorCanvasContext.getImageData(0, 0, width, height);
+    editorWorkingPixels = window.FloatViewColorEditorCore.cloneImage(editorOriginalPixels);
+    editorHistory = new window.FloatViewColorEditorCore.History(editorWorkingPixels);
+    editorIsOpen = true;
+    originalImageSource = imageElement.src;
+    editorFilename.value = `${imageElement.alt.replace(/\.[^.]+$/, '')} - edited.png`;
+    document.querySelector('#editor-image-name').textContent = imageElement.alt;
+    colorEditorToggle.setAttribute('aria-expanded', 'true');
+    colorEditorPanel.hidden = false;
+    controlsElement.classList.add('is-color-editing');
+    document.querySelector('#color-editor-toggle').classList.add('is-active');
+    editorCanvas.style.cursor = 'crosshair';
+    editorError.hidden = true;
+    renderEditorPalette();
+    renderEditorColorFields();
+    chooseEditorTool('tint', false);
+    setEditorPreviewVisible(true);
+    refreshControlsLayout();
+  } catch (error) {
+    editorError.textContent = error.message || 'The image editor could not be opened.';
+    editorError.hidden = false;
+    colorEditorPanel.hidden = false;
+    controlsElement.classList.add('is-color-editing');
+    refreshControlsLayout();
+  }
+}
+
+function closeColorEditor(discardChanges, relayout = true) {
+  if (!editorIsOpen) {
+    colorEditorPanel.hidden = true;
+    controlsElement.classList.remove('is-color-editing');
+    return;
+  }
+  editorIsOpen = false;
+  editorBrushGesture = undefined;
+  colorEditorPanel.hidden = true;
+  controlsElement.classList.remove('is-color-editing');
+  colorEditorToggle.setAttribute('aria-expanded', 'false');
+  colorEditorToggle.classList.remove('is-active');
+  setEditorPreviewVisible(false);
+  if (discardChanges) imageElement.src = originalImageSource;
+  imageElement.style.visibility = '';
+  renderSettings();
+  editorOriginalPixels = undefined;
+  editorWorkingPixels = undefined;
+  editorHistory = undefined;
+  editorCanvasContext = undefined;
+  editPreviewContext = undefined;
+  if (relayout && controlsVisible) refreshControlsLayout();
+}
+
+function setEditorPreviewVisible(visible) {
+  editPreviewCanvas.hidden = !visible;
+  imageElement.style.visibility = visible ? 'hidden' : '';
+  tintLayer.hidden = visible || !tintColor;
+  if (visible) updateEditorPreview();
+}
+
+function renderEditorPalette() {
+  const swatches = window.FloatViewColorEditorCore.palette.map((color) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'editor-swatch';
+    button.style.backgroundColor = color;
+    button.title = color;
+    button.setAttribute('aria-label', `Select ${color}`);
+    button.addEventListener('click', () => setEditorColor(color));
+    return button;
+  });
+  editorPalette.replaceChildren(...swatches);
+}
+
+function selectEditorColorSlot(slot) {
+  editorActiveSlot = slot;
+  document.querySelector('#color1-select').classList.toggle('is-active', slot === 'primary');
+  document.querySelector('#color2-select').classList.toggle('is-active', slot === 'secondary');
+  document.querySelector('#color1-select').setAttribute('aria-pressed', String(slot === 'primary'));
+  document.querySelector('#color2-select').setAttribute('aria-pressed', String(slot === 'secondary'));
+  renderEditorColorFields();
+}
+
+function setEditorColor(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+  editorColors[editorActiveSlot] = hex.toUpperCase();
+  renderEditorColorFields();
+}
+
+function renderEditorColorFields() {
+  const color = editorColors[editorActiveSlot];
+  const rgb = hexToRgb(color);
+  document.querySelector('#color1-swatch').style.backgroundColor = editorColors.primary;
+  document.querySelector('#color2-swatch').style.backgroundColor = editorColors.secondary;
+  editorColorPicker.value = color;
+  editorHexInput.value = color;
+  editorRgbInputs[0].value = String(rgb.r);
+  editorRgbInputs[1].value = String(rgb.g);
+  editorRgbInputs[2].value = String(rgb.b);
+}
+
+function updateEditorColorFromHex() {
+  const color = editorHexInput.value.trim();
+  if (!/^#[0-9a-f]{6}$/i.test(color)) {
+    showEditorError('Enter a HEX color in the format #RRGGBB.');
+    renderEditorColorFields();
+    return;
+  }
+  setEditorColor(color);
+  editorError.hidden = true;
+}
+
+function updateEditorColorFromRgb() {
+  const channels = editorRgbInputs.map((input) => Number(input.value));
+  if (channels.some((channel) => !Number.isInteger(channel) || channel < 0 || channel > 255)) {
+    showEditorError('RGB values must be whole numbers from 0 to 255.');
+    renderEditorColorFields();
+    return;
+  }
+  setEditorColor(`#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`);
+  editorError.hidden = true;
+}
+
+function chooseEditorTool(tool, applyTint = true) {
+  const descriptions = {
+    tint: 'Tint recolors visible pixels and preserves their alpha. Select Tint again to apply the current colour.',
+    replace: 'Click a colour in the image preview to replace matching pixels using the tolerance setting.',
+    fill: 'Click an enclosed region in the preview to fill connected pixels without crossing colour boundaries.',
+    brush: 'Paint on the preview. Transparent pixels are preserved unless the opaque-paint option is enabled.',
+    eraser: 'Erase brush edits back to the original pixels without changing the source asset.',
+    eyedropper: 'Click a visible pixel in the preview to select its colour.'
+  };
+  editorCurrentTool = tool;
+  document.querySelectorAll('.editor-tool').forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.tool === tool);
+    button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
+  });
+  editorCanvas.style.cursor = tool === 'brush' || tool === 'eraser' ? 'crosshair' : 'copy';
+  document.querySelector('#editor-hint').textContent = descriptions[tool] || '';
+  if (tool === 'tint' && applyTint) applyEditorTint();
+}
+
+function applyEditorTint() {
+  if (!editorIsOpen || !editorWorkingPixels) return;
+  const updated = window.FloatViewColorEditorCore.cloneImage(editorWorkingPixels);
+  window.FloatViewColorEditorCore.tint(updated, hexToRgb(editorColors[editorActiveSlot]));
+  commitEditorPixels(updated);
+}
+
+function beginEditorPointer(event) {
+  if (!editorIsOpen || event.button !== 0 || !editorWorkingPixels) return;
+  event.preventDefault();
+  editorCanvas.setPointerCapture(event.pointerId);
+  const point = getEditorPoint(event);
+  if (editorCurrentTool === 'eyedropper') {
+    const offset = (point.y * editorWorkingPixels.width + point.x) * 4;
+    if (editorWorkingPixels.data[offset + 3] > 0) {
+      setEditorColor(rgbToHex(
+        editorWorkingPixels.data[offset],
+        editorWorkingPixels.data[offset + 1],
+        editorWorkingPixels.data[offset + 2]
+      ));
+    }
+    return;
+  }
+  if (editorCurrentTool === 'fill') {
+    const updated = window.FloatViewColorEditorCore.cloneImage(editorWorkingPixels);
+    const filled = window.FloatViewColorEditorCore.floodFill(
+      updated, point.x, point.y, hexToRgb(editorColors[editorActiveSlot]), editorTolerance()
+    );
+    if (filled) commitEditorPixels(updated);
+    return;
+  }
+  if (editorCurrentTool === 'replace') {
+    const offset = (point.y * editorWorkingPixels.width + point.x) * 4;
+    if (editorWorkingPixels.data[offset + 3] === 0) return;
+    const updated = window.FloatViewColorEditorCore.cloneImage(editorWorkingPixels);
+    const replaced = window.FloatViewColorEditorCore.replaceColor(
+      updated,
+      { r: updated.data[offset], g: updated.data[offset + 1], b: updated.data[offset + 2] },
+      hexToRgb(editorColors[editorActiveSlot]),
+      editorTolerance()
+    );
+    if (replaced) commitEditorPixels(updated);
+    return;
+  }
+  if (editorCurrentTool !== 'brush' && editorCurrentTool !== 'eraser') return;
+  editorBrushGesture = {
+    pointerId: event.pointerId,
+    previous: point,
+    start: window.FloatViewColorEditorCore.cloneImage(editorWorkingPixels)
+  };
+  applyEditorBrush(point, point);
+}
+
+function updateEditorPointer(event) {
+  if (!editorBrushGesture || editorBrushGesture.pointerId !== event.pointerId || !editorIsOpen) return;
+  const point = getEditorPoint(event);
+  applyEditorBrush(editorBrushGesture.previous, point);
+  editorBrushGesture.previous = point;
+}
+
+function endEditorPointer(event) {
+  if (!editorBrushGesture || editorBrushGesture.pointerId !== event.pointerId) return;
+  const gesture = editorBrushGesture;
+  editorBrushGesture = undefined;
+  if (editorCanvas.hasPointerCapture(event.pointerId)) editorCanvas.releasePointerCapture(event.pointerId);
+  if (pixelsDiffer(gesture.start, editorWorkingPixels)) {
+    editorHistory.push(editorWorkingPixels);
+    updateEditorHistoryButtons();
+  }
+}
+
+function applyEditorBrush(start, end) {
+  if (editorCurrentTool === 'brush') {
+    window.FloatViewColorEditorCore.brush(
+      editorWorkingPixels,
+      editorOriginalPixels,
+      start,
+      end,
+      hexToRgb(editorColors[editorActiveSlot]),
+      Number(document.querySelector('#editor-brush-size').value),
+      document.querySelector('#editor-paint-opaque').checked
+    );
+  } else {
+    window.FloatViewColorEditorCore.erase(
+      editorWorkingPixels,
+      editorOriginalPixels,
+      start,
+      end,
+      Number(document.querySelector('#editor-brush-size').value)
+    );
+  }
+  drawEditorPixels();
+}
+
+function getEditorPoint(event) {
+  const rect = editorCanvas.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(editorWorkingPixels.width - 1, Math.floor((event.clientX - rect.left) * editorWorkingPixels.width / rect.width))),
+    y: Math.max(0, Math.min(editorWorkingPixels.height - 1, Math.floor((event.clientY - rect.top) * editorWorkingPixels.height / rect.height)))
+  };
+}
+
+function commitEditorPixels(pixels) {
+  editorWorkingPixels = pixels;
+  editorHistory.push(editorWorkingPixels);
+  drawEditorPixels();
+  updateEditorHistoryButtons();
+}
+
+function drawEditorPixels() {
+  if (!editorCanvasContext || !editorWorkingPixels) return;
+  const pixels = new ImageData(
+    new Uint8ClampedArray(editorWorkingPixels.data),
+    editorWorkingPixels.width,
+    editorWorkingPixels.height
+  );
+  editorCanvasContext.putImageData(pixels, 0, 0);
+  if (editorIsOpen) updateEditorPreview();
+}
+
+function updateEditorPreview() {
+  if (!editPreviewContext || !editorCanvasContext || !editorIsOpen) return;
+  editPreviewContext.clearRect(0, 0, editPreviewCanvas.width, editPreviewCanvas.height);
+  editPreviewContext.drawImage(editorCanvas, 0, 0);
+  editPreviewCanvas.style.width = imageElement.style.width;
+  editPreviewCanvas.style.height = imageElement.style.height;
+  editPreviewCanvas.style.opacity = String(opacity);
+  editPreviewCanvas.style.transform = `translate(-50%, -50%) rotate(${rotation}deg)`;
+}
+
+function undoEditorChange() {
+  const pixels = editorHistory && editorHistory.undo();
+  if (!pixels) return;
+  editorWorkingPixels = pixels;
+  drawEditorPixels();
+  updateEditorHistoryButtons();
+}
+
+function redoEditorChange() {
+  const pixels = editorHistory && editorHistory.redo();
+  if (!pixels) return;
+  editorWorkingPixels = pixels;
+  drawEditorPixels();
+  updateEditorHistoryButtons();
+}
+
+function resetEditorImage() {
+  if (!editorOriginalPixels || !editorHistory) return;
+  editorWorkingPixels = window.FloatViewColorEditorCore.cloneImage(editorOriginalPixels);
+  editorHistory.reset(editorWorkingPixels);
+  drawEditorPixels();
+  updateEditorHistoryButtons();
+  editorError.hidden = true;
+}
+
+function updateEditorHistoryButtons() {
+  document.querySelector('#editor-undo').disabled = !editorHistory || !editorHistory.canUndo;
+  document.querySelector('#editor-redo').disabled = !editorHistory || !editorHistory.canRedo;
+}
+
+async function saveEditedImage(applyToOverlay) {
+  if (!editorIsOpen || !editorWorkingPixels) return;
+  try {
+    const result = await window.floatView.saveEditedOverlayImage(
+      editorCanvas.toDataURL('image/png'),
+      editorFilename.value.trim(),
+      applyToOverlay
+    );
+    if (applyToOverlay) {
+      tintColor = null;
+      originalImageSource = result.image.src;
+      imageElement.src = result.image.src;
+      imageElement.style.visibility = '';
+      setEditorPreviewVisible(false);
+      closeColorEditor(false);
+      renderSettings();
+    } else {
+      editorError.textContent = `Saved ${result.image.filename} to My Images.`;
+      editorError.hidden = false;
+    }
+  } catch (error) {
+    console.error('Unable to save edited image:', error);
+    showEditorError(error.message || 'The edited image could not be saved.');
+  }
+}
+
+function showEditorError(message) {
+  editorError.textContent = message;
+  editorError.hidden = false;
+}
+
+function editorTolerance() {
+  return Number(document.querySelector('#editor-tolerance').value);
+}
+
+function hexToRgb(hex) {
+  return {
+    r: Number.parseInt(hex.slice(1, 3), 16),
+    g: Number.parseInt(hex.slice(3, 5), 16),
+    b: Number.parseInt(hex.slice(5, 7), 16)
+  };
+}
+
+function rgbToHex(red, green, blue) {
+  return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+}
+
+function pixelsDiffer(left, right) {
+  if (!left || !right || left.data.length !== right.data.length) return true;
+  for (let index = 0; index < left.data.length; index++) {
+    if (left.data[index] !== right.data[index]) return true;
+  }
+  return false;
 }
 
 async function beginResize(event, handle) {
@@ -507,12 +943,14 @@ function renderImageGeometry() {
     imageElement.style.width = `${availableWidth}px`;
     imageElement.style.height = `${availableHeight}px`;
     positionTintLayer(availableWidth, availableHeight, stageWidth, stageHeight);
+    if (editorIsOpen) updateEditorPreview();
     return;
   }
   const scale = Math.min(availableWidth / imageElement.naturalWidth, availableHeight / imageElement.naturalHeight);
   imageElement.style.width = `${imageElement.naturalWidth * scale}px`;
   imageElement.style.height = `${imageElement.naturalHeight * scale}px`;
   positionTintLayer(Number.parseFloat(imageElement.style.width), Number.parseFloat(imageElement.style.height), stageWidth, stageHeight);
+  if (editorIsOpen) updateEditorPreview();
 }
 
 function positionTintLayer(width, height, stageWidth, stageHeight) {

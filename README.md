@@ -60,6 +60,7 @@ FloatView was developed to allow users to:
 - Loading, empty, and error states.
 - Image preview with dimensions and transparency detection.
 - Checkerboard preview background, displayed only for preview/selector transparency analysis.
+- Colour-editor output is saved as a new personal PNG asset; source library files are never overwritten.
 
 ### Floating overlays
 
@@ -78,6 +79,7 @@ FloatView was developed to allow users to:
 - Hide All, Show All, Close All, Reset Layout, and Restore Previous Session.
 - Replace an existing overlay instead of opening a duplicate.
 - Adaptive monitor-aware control-panel placement.
+- Selected-overlay Colour Editor with standard palette, Color 1/Color 2, custom HEX/RGB entry, tint, tolerance-based replacement, boundary-aware flood fill, brush, eraser, eyedropper, undo/redo, and reset.
 
 ### Application
 
@@ -179,6 +181,7 @@ Clicking the image reveals controls for that overlay only. The controls appear o
 - Stretch/Free stretch.
 - Click-through.
 - Color palette with custom six-digit HEX entry and **Original colors** restoration.
+- **Colour Editor**, shown only while this overlay is selected.
 - Reset size.
 - Reset rotation.
 - Reset opacity.
@@ -192,6 +195,40 @@ The panel is positioned to the right by default. It falls back to the left, then
 Four small corner handles appear on selection. They provide mouse and keyboard resizing.
 
 Clicking outside the overlay, losing the overlay window focus, or clicking **Hide Controls** removes the panel and selection frame completely. Click the image again to show it.
+
+### Colour Editor
+
+Open the selected overlay's **Colour Editor** control to expand the editing panel beside the image. Its compact 72-colour palette includes standard hues, shades, greys, pastels, and vivid colours. **Color 1** and **Color 2** are independent selections; the active slot is highlighted. The custom picker, `#RRGGBB` HEX field, and integer RGB fields update that slot.
+
+Choose a tool, then act on the editor's checkerboard-backed canvas:
+
+- **Tint** recolours non-transparent pixels while preserving their original alpha.
+- **Replace colour** samples the clicked pixel and replaces matching visible pixels across the image using the tolerance slider.
+- **Fill region** uses a four-connected flood fill and does not cross pixels outside the selected colour tolerance. Transparent pixels are not filled.
+- **Brush** paints with a soft edge and preserves existing alpha by default. Enable **Paint transparent pixels opaque** to add visible pixels on transparent areas.
+- **Eraser** restores original source pixels under its stroke.
+- **Eyedropper** samples a visible pixel into the active colour slot.
+
+Completed tool actions and brush strokes can be undone/redone. **Reset original** discards current edits in the editor. **Cancel** returns to the unchanged overlay image. **Save copy** writes a separate PNG asset to My Images without changing the displayed overlay. **Apply to overlay** writes a separate PNG and switches only that overlay to the new asset; the source library image remains untouched. Raster edits preserve source pixel dimensions and alpha. JPEG/SVG inputs are rasterized to PNG for edited output.
+
+The editor is limited to 24 megapixels and saved PNGs to 32 MB. Undo snapshots are kept in memory per open overlay (up to 256 MB); closing the editor discards unsaved work. SVGs that Chromium cannot rasterize (for example, because of unsupported external references) cannot be pixel-edited. Animated image edits capture the rendered frame at edit time and save a still PNG.
+
+### Colour Editor
+
+Open the selected overlay's **Colour Editor** control to expand the editing panel beside the image. Its compact 72-colour palette includes standard hues, shades, greys, pastels, and vivid colours. **Color 1** and **Color 2** are independent selections; the active slot is highlighted. The custom picker, `#RRGGBB` HEX field, and integer RGB fields update that slot.
+
+Choose an editing tool, then act on the editor's checkerboard-backed canvas:
+
+- **Tint** recolours non-transparent pixels while preserving their original alpha.
+- **Replace colour** samples the clicked pixel and replaces matching visible pixels across the image, using the tolerance slider.
+- **Fill region** uses a four-connected flood fill and does not cross pixels outside the selected colour tolerance. Transparent pixels are not filled.
+- **Brush** paints with a soft edge. It retains existing alpha by default; enable **Paint transparent pixels opaque** to add visible pixels on transparent areas.
+- **Eraser** restores original source pixels under its stroke.
+- **Eyedropper** samples a visible pixel into the active colour slot.
+
+Each completed tool action (or brush stroke) can be undone/redone. **Reset original** discards current edits in the editor. **Cancel** returns to the unchanged overlay image. **Save copy** writes a separate PNG asset to My Images without changing the displayed overlay. **Apply to overlay** writes a separate PNG asset and switches only this overlay to that new asset; the imported/built-in source remains untouched. Raster edits preserve the source pixel dimensions and alpha channel. JPEG/SVG inputs are rasterized to PNG for edited output.
+
+The editor is limited to 24 megapixels and saved PNGs to 32 MB. Undo snapshots are kept in memory per open overlay (up to 256 MB); closing the editor discards unsaved work. SVGs that cannot be rasterized by Chromium (for example, because of unsupported external references) cannot be pixel-edited. Animated image edits capture the rendered frame at edit time and save a still PNG.
 
 ## Keyboard and mouse controls
 
@@ -446,7 +483,7 @@ IPC handlers validate:
 
 - Sender identity for privileged selector operations.
 - Sender identity for overlay operations.
-- Overlay IDs.
+- Overlay IDs0.
 - Category names.
 - Filename names and extensions.
 - Asset IDs.
@@ -468,9 +505,11 @@ Implemented Electron security controls include:
 - Privileged operations limited to named IPC handlers.
 - Main-window IPC operations require the selector webContents.
 - Overlay IPC operations require the sender matching an active overlay.
+- Edited-image saving is restricted to an active overlay sender and validates PNG data, image dimensions, file size, and filename before creating a new personal asset.
 - External navigation blocked.
 - Pop-ups denied.
 - Custom protocol handling for image resources.
+- Image responses allow canvas pixel access from the opaque `file://` renderer origin so image editing works without exposing filesystem access.
 - Stable resource paths for personal images and built-in assets.
 - No unrestricted renderer filesystem API.
 - Filename and category validation.
@@ -495,6 +534,7 @@ The preload bridge is the only bridge between renderer code and main-process ope
 | `renderer/floating.html` | Floating overlay markup |
 | `renderer/floating.css` | Image-only and control-panel styles |
 | `renderer/floating.js` | Drag, resize, controls, and overlay layout behavior |
+| `renderer/color-editor-core.js` | Alpha-preserving pixel operations, flood fill, and bounded undo history |
 | `assets/built-in/manifest.json` | Built-in asset categories and file paths |
 | `assets/built-in/logos/` | Bundled logo assets |
 | `assets/built-in/watermarks/` | Bundled watermark assets |
@@ -504,6 +544,7 @@ The preload bridge is the only bridge between renderer code and main-process ope
 | `test/selector-workflow.js` | Preview and confirmation workflow tests |
 | `test/overlay-smoke.js` | Overlay, persistence, transparency, shortcut, and display integration tests |
 | `test/floating-controls.js` | Floating control visibility and interaction tests |
+| `test/color-editor-core.js` | Palette, alpha preservation, replacement, fill, brush, eraser, and history tests |
 
 ## Data locations
 
@@ -887,6 +928,7 @@ The suite includes:
 - `test/selector-workflow.js`
 - `test/overlay-smoke.js`
 - `test/floating-controls.js`
+- `test/color-editor-core.js`
 
 Passing coverage includes:
 
@@ -904,6 +946,9 @@ Passing coverage includes:
 - Right/left/above/below control placement.
 - Image-frame session bounds.
 - Control hiding and independent renderer behavior.
+- Colour palette, HEX/RGB input, tint preview, undo/redo, separate-copy save, and per-overlay apply workflow.
+- Tint, replacement, enclosed-region fill, brush/eraser, and eyedropper pixel primitives with alpha-preservation checks.
+- Edited asset IPC sender validation, PNG decoding, library persistence, and unchanged original image bytes.
 
 ### Syntax checks passed
 
@@ -911,6 +956,7 @@ JavaScript syntax checks were run for:
 
 - `main.js`.
 - `preload.js`.
+- `renderer/color-editor-core.js`.
 - `splash-preload.js`.
 - `renderer/app.js`.
 - `renderer/floating.js`.
@@ -919,7 +965,7 @@ JavaScript syntax checks were run for:
 - `test/floating-controls.js`.
 - `test/selector-workflow.js`.
 
-The splash startup handshake, secure splash window settings, selector-ready transition, tint validation/restoration, and tint persistence through overlay restoration are covered by the automated smoke tests. The redesigned interface has not yet been visually exercised in a live Electron window; real Windows display, transparency, tray, and installer behavior remain manual validation items below.
+Colour-editor pixel algorithms, alpha preservation, HEX/RGB and palette interaction, preview/undo/redo, save-copy/apply workflows, IPC validation, source asset preservation, and canvas-accessible image responses are covered by automated unit/smoke tests. The editor has not yet been visually exercised in a live Electron window; real Windows rendering, performance on large images, and brush/eyedropper usability remain manual validation items below.
 
 ### Installer build passed
 
@@ -1064,6 +1110,22 @@ The previous packaged-app smoke attempt did not produce a visible FloatView wind
 8. Confirm positions, image, size, and settings restore.
 9. Test Reset Layout.
 10. Test Restore Previous Session.
+
+### Colour Editor
+
+1. Place an image with opaque and transparent pixels and click it to reveal its controls.
+2. Open **Colour Editor** and confirm the palette panel appears beside, not over, the image.
+3. Select Color 1 and Color 2; click swatches and verify the active slot and selected HEX/RGB values.
+4. Enter a custom HEX value and RGB values, checking they update each other.
+5. Apply Tint and confirm visible pixels change while transparent pixels stay clear.
+6. Undo and redo the tint; test Reset original and Cancel.
+7. Test colour replacement on a multi-colour image with low and high tolerance.
+8. Fill a bounded region and verify the fill does not cross its boundary.
+9. Paint, erase the stroke, and verify alpha is unchanged unless **Paint transparent pixels opaque** is enabled.
+10. Eyedrop a visible pixel and confirm the active color updates.
+11. Use Save copy and verify the displayed overlay and source asset are unchanged.
+12. Use Apply to overlay and verify the selected overlay changes while the source asset stays unchanged.
+13. Restart the application and verify applied images remain available as separate personal assets.
 
 ### Shortcuts
 

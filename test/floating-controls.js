@@ -12,6 +12,7 @@ class MockElement {
     this.dataset = {};
     if (selector.startsWith('#resize-')) this.dataset.corner = selector.slice('#resize-'.length);
     this.style = {};
+    this.children = [];
     this.hidden = selector === '.overlay-controls' || selector === '#image' || selector.startsWith('#resize-');
     this.value = selector === '#opacity' ? '1' : '';
     this.textContent = '';
@@ -21,6 +22,11 @@ class MockElement {
     this.clientHeight = selector === '#image-stage' ? 480 : 0;
     this.pointerCapture = new Set();
     this.parentElement = undefined;
+    this.classList = {
+      add: (name) => this.attributes.set(`class:${name}`, true),
+      remove: (name) => this.attributes.delete(`class:${name}`),
+      toggle: (name, enabled) => this.attributes.set(`class:${name}`, enabled)
+    };
   }
 
   addEventListener(name, callback, options = {}) {
@@ -51,6 +57,7 @@ class MockElement {
   }
 
   setAttribute(name, value) { this.attributes.set(name, value); }
+  replaceChildren(...children) { this.children = children; }
   setPointerCapture(pointerId) { this.pointerCapture.add(pointerId); }
   hasPointerCapture(pointerId) { return this.pointerCapture.has(pointerId); }
   releasePointerCapture(pointerId) { this.pointerCapture.delete(pointerId); }
@@ -61,7 +68,26 @@ class MockElement {
     return false;
   }
   blur() {}
-  getBoundingClientRect() { return { width: 280, height: 300 }; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 280, height: 300 }; }
+  getContext() {
+    if (!this.context) {
+      this.context = {
+        clearRect() {},
+        drawImage() {},
+        putImageData: (pixels) => { this.lastPixels = pixels; },
+        getImageData: (_x, _y, width, height) => {
+          const data = new Uint8ClampedArray(width * height * 4);
+          for (let index = 0; index < data.length; index += 4) {
+            data.set([200, 100, 50, 255], index);
+          }
+          data.set([200, 100, 50, 0], 0);
+          return { width, height, data };
+        }
+      };
+    }
+    return this.context;
+  }
+  toDataURL() { return 'data:image/png;base64,AA=='; }
 }
 
 test('floating controls preserve proportions and keep overlay interactions independent', async () => {
@@ -69,12 +95,16 @@ test('floating controls preserve proportions and keep overlay interactions indep
   const overlayMarkup = await fs.readFile(path.join(__dirname, '..', 'renderer', 'floating.html'), 'utf8');
   const overlayStyles = await fs.readFile(path.join(__dirname, '..', 'renderer', 'floating.css'), 'utf8');
   const rendererSource = await fs.readFile(rendererPath, 'utf8');
+  const editorCoreSource = await fs.readFile(path.join(__dirname, '..', 'renderer', 'color-editor-core.js'), 'utf8');
   assert.match(overlayMarkup, /<main class="overlay" data-controls-visible="false">/);
   assert.match(overlayMarkup, /<section class="overlay-controls"[^>]*\shidden>/);
   assert.equal((overlayMarkup.match(/class="resize-handle[^"]*"[^>]*\shidden>/g) || []).length, 4);
   assert.match(overlayStyles, /\.overlay:not\(\[data-controls-visible="true"\]\)[\s\S]*\.overlay-controls,[\s\S]*display: none !important;/);
   assert.match(overlayStyles, /pointer-events: none !important;/);
   assert.match(overlayStyles, /\.image-stage::after/);
+  assert.match(overlayMarkup, /id="color-editor"[^>]*hidden/);
+  assert.match(overlayMarkup, /data-tool="replace"/);
+  assert.match(overlayMarkup, /data-tool="fill"/);
   const elements = new Map();
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -85,6 +115,17 @@ test('floating controls preserve proportions and keep overlay interactions indep
       if (!elements.has(selector)) elements.set(selector, new MockElement(selector));
       return elements.get(selector);
     },
+    querySelectorAll(selector) {
+      if (selector === '.editor-tool') {
+        return ['tint', 'replace', 'fill', 'brush', 'eraser', 'eyedropper'].map((tool) => {
+          const element = this.querySelector(`[data-tool="${tool}"]`);
+          element.dataset.tool = tool;
+          return element;
+        });
+      }
+      return [];
+    },
+    createElement(tagName) { return new MockElement(tagName); },
     addEventListener(name, callback) {
       const listeners = documentListeners.get(name) || [];
       listeners.push(callback);
@@ -111,6 +152,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
   let clickThroughChanged;
   let overlayLayoutChanged;
   let fakeControlsVisible = false;
+  const editorSaveCalls = [];
   let resizeObserver;
   const overlayRoot = document.querySelector('.overlay');
   const imageStage = document.querySelector('#image-stage');
@@ -131,6 +173,16 @@ test('floating controls preserve proportions and keep overlay interactions indep
       state[setting] = value;
       if (setting === 'clickThrough') clickThroughChanged(value);
       return { setting, value };
+    },
+    saveEditedOverlayImage: async (_dataUrl, filename, applyToOverlay) => {
+      editorSaveCalls.push({ filename, applyToOverlay });
+      return {
+        image: {
+          filename,
+          src: applyToOverlay ? 'floatview://image/edited-applied' : 'floatview://image/edited-copy'
+        },
+        applied: applyToOverlay
+      };
     },
     onClickThroughChanged: (callback) => { clickThroughChanged = callback; },
     onOverlayLayoutChanged: (callback) => { overlayLayoutChanged = callback; },
@@ -177,10 +229,18 @@ test('floating controls preserve proportions and keep overlay interactions indep
     }
   };
 
+  vm.runInNewContext(editorCoreSource, { window: mockWindow }, { filename: 'color-editor-core.js' });
   vm.runInNewContext(rendererSource, {
     document,
     window: mockWindow,
     console,
+    ImageData: class {
+      constructor(data, width, height) {
+        this.data = data;
+        this.width = width;
+        this.height = height;
+      }
+    },
     ResizeObserver: class {
       constructor(callback) {
         this.callback = callback;
@@ -335,6 +395,70 @@ test('floating controls preserve proportions and keep overlay interactions indep
   assert.equal(state.opacity, 1);
   assert.equal(state.rotation, 0);
 
+  const colorEditorToggle = document.querySelector('#color-editor-toggle');
+  const colorEditorPanel = document.querySelector('#color-editor');
+  await colorEditorToggle.dispatch('click');
+  assert.equal(colorEditorPanel.hidden, false, 'Colour Editor opens only from selected overlay controls');
+  assert.equal(document.querySelector('#editor-canvas').width, image.naturalWidth);
+  await document.querySelector('#color2-select').dispatch('click');
+  document.querySelector('#editor-hex').value = '#AABBCC';
+  await document.querySelector('#editor-hex').dispatch('change');
+  assert.equal(document.querySelector('#color2-swatch').style.backgroundColor, '#AABBCC', 'Color 2 retains its own custom colour');
+  await document.querySelector('#color1-select').dispatch('click');
+  document.querySelector('#editor-hex').value = '#123ABC';
+  await document.querySelector('#editor-hex').dispatch('change');
+  assert.equal(document.querySelector('#editor-color-picker').value, '#123ABC', 'custom HEX selects the active colour');
+  document.querySelector('#editor-red').value = '12';
+  document.querySelector('#editor-green').value = '34';
+  document.querySelector('#editor-blue').value = '56';
+  await document.querySelector('#editor-blue').dispatch('change');
+  assert.equal(document.querySelector('#editor-hex').value, '#0C2238', 'RGB input updates the HEX value');
+  const selectedSwatch = document.querySelector('#editor-palette').children[3];
+  await selectedSwatch.dispatch('click');
+  assert.equal(document.querySelector('#editor-color-picker').value, selectedSwatch.title, 'palette selects its displayed colour');
+  await document.querySelector('[data-tool="tint"]').dispatch('click');
+  const editedPixels = document.querySelector('#editor-canvas').lastPixels.data;
+  assert.deepEqual(Array.from(editedPixels.slice(0, 4)), [200, 100, 50, 0], 'tint leaves transparent source pixels unchanged');
+  assert.equal(document.querySelector('#editor-undo').disabled, false);
+  await document.querySelector('#editor-undo').dispatch('click');
+  assert.equal(document.querySelector('#editor-redo').disabled, false);
+  await document.querySelector('#editor-redo').dispatch('click');
+  await document.querySelector('[data-tool="eyedropper"]').dispatch('click');
+  await document.querySelector('#editor-canvas').dispatch('pointerdown', { clientX: 10, clientY: 10 });
+  assert.equal(document.querySelector('#editor-color-picker').value, selectedSwatch.title, 'eyedropper samples the edited preview');
+  await document.querySelector('#color2-select').dispatch('click');
+  await document.querySelector('[data-tool="brush"]').dispatch('click');
+  const editorCanvasElement = document.querySelector('#editor-canvas');
+  await editorCanvasElement.dispatch('pointerdown', { pointerId: 31, clientX: 20, clientY: 30 });
+  await editorCanvasElement.dispatch('pointerup', { pointerId: 31, clientX: 20, clientY: 30 });
+  const brushedPixels = editorCanvasElement.lastPixels.data;
+  assert.notDeepEqual(
+    Array.from(brushedPixels.slice((10 * editorCanvasElement.width + 14) * 4, (10 * editorCanvasElement.width + 14) * 4 + 3)),
+    Array.from(editedPixels.slice((10 * editorCanvasElement.width + 14) * 4, (10 * editorCanvasElement.width + 14) * 4 + 3)),
+    'brush strokes paint with the active Color 2'
+  );
+  await document.querySelector('[data-tool="eraser"]').dispatch('click');
+  await editorCanvasElement.dispatch('pointerdown', { pointerId: 32, clientX: 20, clientY: 30 });
+  await editorCanvasElement.dispatch('pointerup', { pointerId: 32, clientX: 20, clientY: 30 });
+  assert.deepEqual(
+    Array.from(editorCanvasElement.lastPixels.data.slice((10 * editorCanvasElement.width + 14) * 4, (10 * editorCanvasElement.width + 14) * 4 + 4)),
+    [200, 100, 50, 255],
+    'eraser restores the original pixel'
+  );
+  await document.querySelector('#editor-reset').dispatch('click');
+  document.querySelector('#editor-filename').value = 'A separate edit.png';
+  await document.querySelector('#editor-save-copy').dispatch('click');
+  assert.deepEqual(editorSaveCalls[0], { filename: 'A separate edit.png', applyToOverlay: false });
+  assert.equal(image.src, 'floatview://image/logo', 'saving a copy does not replace the active overlay source');
+  await document.querySelector('#editor-apply').dispatch('click');
+  assert.deepEqual(editorSaveCalls[1], { filename: 'A separate edit.png', applyToOverlay: true });
+  assert.equal(image.src, 'floatview://image/edited-applied', 'Apply switches the overlay to the new personal asset');
+  assert.equal(colorEditorPanel.hidden, true, 'applying closes the editor panel');
+  await colorEditorToggle.dispatch('click');
+  await document.querySelector('[data-tool="tint"]').dispatch('click');
+  await document.querySelector('#editor-cancel').dispatch('click');
+  assert.equal(image.src, 'floatview://image/edited-applied', 'cancel discards unsaved edits from only this editing session');
+
   const moveStart = { ...bounds };
   await image.dispatch('pointerdown', { pointerId: 23, screenX: 40, screenY: 60 });
   await image.dispatch('pointermove', { pointerId: 23, screenX: 73, screenY: 92 });
@@ -360,6 +484,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
       if (!secondElements.has(selector)) secondElements.set(selector, new MockElement(selector));
       return secondElements.get(selector);
     },
+    querySelectorAll() { return []; },
     addEventListener() {}
   };
   const secondState = { ...state, image: { ...state.image }, locked: false, clickThrough: false };

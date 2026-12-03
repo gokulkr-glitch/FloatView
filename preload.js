@@ -49,6 +49,12 @@ contextBridge.exposeInMainWorld('floatView', {
     ipcRenderer.on('overlay:layout-changed', (_event, layout) => callback(layout));
   },
   setOverlaySetting: (setting, value) => ipcRenderer.invoke('overlay:set-setting', setting, value),
+  saveEditedOverlayImage: (dataUrl, filename, applyToOverlay) => ipcRenderer.invoke(
+    'overlay:save-edited-image',
+    dataUrl,
+    filename,
+    applyToOverlay
+  ),
   onClickThroughChanged: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('A click-through change callback is required.');
     ipcRenderer.on('overlay:click-through-changed', (_event, enabled) => callback(enabled));

@@ -221,6 +221,11 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
         isEmpty: () => false,
         getSize: () => ({ width: 2, height: 1 }),
         toBitmap: () => Buffer.from([0, 0, 255, 0, 0, 255, 0, 255])
+      }),
+      createFromBuffer: () => ({
+        isEmpty: () => false,
+        getSize: () => ({ width: 2, height: 1 }),
+        toBitmap: () => Buffer.from([0, 0, 255, 0, 0, 255, 0, 255])
       })
     },
     net: { fetch: async (url) => new Response(await fs.readFile(fileURLToPath(url))) },
@@ -250,6 +255,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
     Buffer,
     URL,
     Response,
+    Headers,
     setTimeout,
     clearTimeout
   }, { filename: mainPath });
@@ -329,6 +335,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   );
 
   const response = await protocolHandlers.get('floatview')({ url: `floatview://image/${imageId}` });
+  assert.equal(response.headers.get('access-control-allow-origin'), 'null', 'overlay image pixels can be read from canvas without exposing filesystem access');
   const copiedPng = Buffer.from(await response.arrayBuffer());
   assert.deepEqual(copiedPng, originalPng, 'image bytes including alpha must remain unchanged');
   const imageChunks = [];
@@ -664,6 +671,42 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   );
   await ipcHandlers.get('window:reset-overlay-layout')(mainEvent);
   assert.deepEqual(restoredWindow.getBounds(), { x: 0, y: 0, width: 640, height: 480 });
+  const editedOverlayId = await ipcHandlers.get('window:open-image')(mainEvent, imageId);
+  const editedOverlayWindow = MockBrowserWindow.instances[MockBrowserWindow.instances.length - 1];
+  const editedOverlayEvent = { sender: editedOverlayWindow.webContents };
+  const originalImageBytes = await fs.readFile(inputImages[1]);
+  const encodedEdit = `data:image/png;base64,${createAlphaPng(20, 90, 45).toString('base64')}`;
+  await assert.rejects(
+    Promise.resolve().then(() => ipcHandlers.get('overlay:save-edited-image')(mainEvent, encodedEdit, 'edited.png', true)),
+    /only available to a FloatView overlay/
+  );
+  const copyResult = await ipcHandlers.get('overlay:save-edited-image')(
+    editedOverlayEvent,
+    encodedEdit,
+    'edited-copy.png',
+    false
+  );
+  assert.equal(copyResult.applied, false);
+  assert.equal(copyResult.image.filename, 'edited-copy.png');
+  assert.equal((await ipcHandlers.get('overlay:get-image')(editedOverlayEvent)).image.id, imageId);
+  const originalAssetResponse = await protocolHandlers.get('floatview')({ url: `floatview://image/${imageId}` });
+  assert.deepEqual(Buffer.from(await originalAssetResponse.arrayBuffer()), originalImageBytes, 'saving an edit copy leaves the original asset unchanged');
+  const appliedResult = await ipcHandlers.get('overlay:save-edited-image')(
+    editedOverlayEvent,
+    encodedEdit,
+    'edited-applied.png',
+    true
+  );
+  assert.equal(appliedResult.applied, true);
+  assert.equal((await ipcHandlers.get('overlay:get-image')(editedOverlayEvent)).image.id, appliedResult.image.id);
+  assert.equal(
+    (await ipcHandlers.get('library:list')(mainEvent)).some((image) => image.id === appliedResult.image.id),
+    true,
+    'applied edits are saved as a new personal asset'
+  );
+  const originalAfterApply = await protocolHandlers.get('floatview')({ url: `floatview://image/${imageId}` });
+  assert.deepEqual(Buffer.from(await originalAfterApply.arrayBuffer()), originalImageBytes, 'applying an edit does not overwrite the source asset');
+  await ipcHandlers.get('window:close-managed-overlay')(mainEvent, editedOverlayId);
   const persistedSession = JSON.parse(await fs.readFile(path.join(userData, 'overlay-session.json'), 'utf8'));
   assert.equal(persistedSession.version, 1);
   assert.equal(persistedSession.overlays[0].id, 'previous-session-overlay');
@@ -721,6 +764,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
     Buffer,
     URL,
     Response,
+    Headers,
     setTimeout,
     clearTimeout
   }, { filename: `${mainPath} (restart)` });

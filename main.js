@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'floatview', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'floatview', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
 ]);
 
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
@@ -492,7 +492,14 @@ function registerImageProtocol() {
       const imagePath = image.source === 'builtin'
         ? getBuiltInAssetPath(image.storedFilename)
         : path.join(imageDirectory, image.storedFilename);
-      return net.fetch(pathToFileURL(imagePath).toString());
+      const imageResponse = await net.fetch(pathToFileURL(imagePath).toString());
+      const headers = new Headers(imageResponse.headers);
+      headers.set('Access-Control-Allow-Origin', 'null');
+      return new Response(imageResponse.body, {
+        status: imageResponse.status,
+        statusText: imageResponse.statusText,
+        headers
+      });
     } catch (error) {
       console.error('Unable to serve image:', error);
       return new Response('Unable to load image', { status: 500 });
@@ -732,6 +739,10 @@ function registerIpcHandlers() {
   ipcMain.handle('overlay:set-setting', (event, setting, value) => {
     const overlay = getOverlayForSender(event);
     return updateOverlaySetting(overlay, setting, value);
+  });
+  ipcMain.handle('overlay:save-edited-image', async (event, dataUrl, filename, applyToOverlay) => {
+    const overlay = getOverlayForSender(event);
+    return saveEditedOverlayImage(overlay, dataUrl, filename, applyToOverlay);
   });
   ipcMain.handle('overlay:get-bounds', (event) => {
     const overlay = getOverlayForSender(event);
@@ -1466,6 +1477,10 @@ async function replacePersonalImage(id) {
 
 function getImageMetadataFromPath(imagePath) {
   const bitmapImage = nativeImage.createFromPath(imagePath);
+  return getImageMetadataFromNativeImage(bitmapImage);
+}
+
+function getImageMetadataFromNativeImage(bitmapImage) {
   if (bitmapImage.isEmpty()) throw new Error('The selected file is not a readable image.');
   const { width, height } = bitmapImage.getSize();
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
@@ -1839,6 +1854,80 @@ async function replaceOverlayImage(overlay, image) {
   await overlay.window.loadFile(path.join(__dirname, 'renderer', 'floating.html'), { query: { overlayId: overlay.id } });
   scheduleOverlaySessionSave();
   return true;
+}
+
+async function saveEditedOverlayImage(overlay, dataUrl, requestedFilename, applyToOverlay) {
+  if (typeof applyToOverlay !== 'boolean') throw new Error('Choose whether to apply the edited image to this overlay.');
+  if (typeof dataUrl !== 'string' || dataUrl.length > 45 * 1024 * 1024) {
+    throw new Error('The edited image is too large to save (maximum 32 MB PNG).');
+  }
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  if (!match) throw new Error('Edited images must be supplied as a PNG data URL.');
+  const imageBuffer = Buffer.from(match[1], 'base64');
+  if (
+    imageBuffer.length === 0 ||
+    imageBuffer.length > 32 * 1024 * 1024 ||
+    imageBuffer.toString('hex', 0, 8) !== '89504e470d0a1a0a'
+  ) {
+    throw new Error('The edited image is not a valid PNG or exceeds the 32 MB limit.');
+  }
+  const decodedImage = nativeImage.createFromBuffer(imageBuffer);
+  if (decodedImage.isEmpty()) throw new Error('The edited PNG could not be decoded.');
+  const { width, height } = decodedImage.getSize();
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width * height > 24000000
+  ) {
+    throw new Error('The edited image dimensions exceed the supported 24-megapixel limit.');
+  }
+
+  const sourceImage = getImageRecord(overlay.imageId);
+  if (!sourceImage) throw new Error('The original image is no longer available.');
+  const fallbackName = `${path.parse(sourceImage.filename).name} - edited.png`;
+  const filename = validateImageFilename(
+    typeof requestedFilename === 'string' && requestedFilename.trim() ? requestedFilename.trim() : fallbackName,
+    fallbackName
+  );
+  const id = crypto.randomUUID();
+  const storedFilename = `${id}.png`;
+  const destinationPath = path.join(imageDirectory, storedFilename);
+  const temporaryPath = `${destinationPath}.tmp`;
+  const image = {
+    id,
+    filename,
+    storedFilename,
+    category: 'Uncategorized',
+    importedAt: new Date().toISOString()
+  };
+  try {
+    await fs.writeFile(temporaryPath, imageBuffer, { flag: 'wx' });
+    await fs.rename(temporaryPath, destinationPath);
+    imageCatalog.set(id, image);
+    imageMetadataCache.set(id, getImageMetadataFromNativeImage(decodedImage));
+    await saveLibrary();
+  } catch (error) {
+    imageCatalog.delete(id);
+    imageMetadataCache.delete(id);
+    await fs.unlink(temporaryPath).catch((cleanupError) => {
+      if (cleanupError.code !== 'ENOENT') console.error('Unable to remove a temporary edited image:', cleanupError);
+    });
+    await fs.unlink(destinationPath).catch((cleanupError) => {
+      if (cleanupError.code !== 'ENOENT') console.error('Unable to remove an incomplete edited image:', cleanupError);
+    });
+    throw new Error(`The edited image could not be saved: ${error.message}`);
+  }
+
+  if (applyToOverlay) {
+    overlay.imageId = id;
+    overlay.tintColor = null;
+    overlay.window.setTitle(filename);
+  }
+  notifyOverlayListChanged();
+  if (applyToOverlay) scheduleOverlaySessionSave();
+  return { image: toPublicImage(image), applied: applyToOverlay };
 }
 
 function updateOverlaySetting(overlay, setting, value) {

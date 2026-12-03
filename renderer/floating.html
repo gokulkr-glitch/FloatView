@@ -15,6 +15,7 @@
         <div class="error" id="error" hidden>Image could not be loaded.</div>
         <img id="image" alt="" tabindex="0" aria-label="Select image to show overlay controls" hidden>
         <div class="tint-layer" id="tint-layer" aria-hidden="true" hidden></div>
+        <canvas id="edit-preview-canvas" aria-hidden="true" hidden></canvas>
         <button class="resize-handle resize-top-left" id="resize-top-left" type="button" data-corner="top-left" aria-label="Resize overlay from top-left corner" aria-hidden="true" title="Resize overlay" hidden></button>
         <button class="resize-handle resize-top-right" id="resize-top-right" type="button" data-corner="top-right" aria-label="Resize overlay from top-right corner" aria-hidden="true" title="Resize overlay" hidden></button>
         <button class="resize-handle resize-bottom-left" id="resize-bottom-left" type="button" data-corner="bottom-left" aria-label="Resize overlay from bottom-left corner" aria-hidden="true" title="Resize overlay" hidden></button>
@@ -45,7 +46,50 @@
           <button class="control-button hide-controls-button" id="hide-controls-button" type="button">Hide Controls</button>
           <span class="shortcut-note">If input is ignored, use the configured recovery shortcut or turn Click-through off in Manage overlays.</span>
         </div>
+        <button class="control-button color-editor-toggle" id="color-editor-toggle" type="button" aria-expanded="false">Colour Editor</button>
+        <section class="color-editor" id="color-editor" aria-label="Image colour editor" hidden>
+          <div class="editor-heading">
+            <strong>Colour Editor</strong>
+            <span id="editor-image-name"></span>
+          </div>
+          <canvas id="editor-canvas" aria-label="Editable image preview"></canvas>
+          <div class="editor-colors">
+            <button type="button" id="color1-select" class="editor-color-select is-active" aria-pressed="true"><span>Color 1</span><i id="color1-swatch"></i></button>
+            <button type="button" id="color2-select" class="editor-color-select" aria-pressed="false"><span>Color 2</span><i id="color2-swatch"></i></button>
+            <label class="editor-field">Color<input id="editor-color-picker" type="color" value="#10251B" aria-label="Choose custom color"></label>
+            <label class="editor-field">HEX<input id="editor-hex" type="text" value="#10251B" maxlength="7" aria-label="Color HEX value"></label>
+            <label class="editor-field">R<input id="editor-red" type="number" min="0" max="255" value="16" aria-label="Red 0 to 255"></label>
+            <label class="editor-field">G<input id="editor-green" type="number" min="0" max="255" value="37" aria-label="Green 0 to 255"></label>
+            <label class="editor-field">B<input id="editor-blue" type="number" min="0" max="255" value="27" aria-label="Blue 0 to 255"></label>
+          </div>
+          <div class="editor-palette" id="editor-palette" role="group" aria-label="Standard colour palette"></div>
+          <div class="editor-tools" role="group" aria-label="Image editing tools">
+            <button type="button" class="control-button editor-tool is-active" data-tool="tint">Tint</button>
+            <button type="button" class="control-button editor-tool" data-tool="replace">Replace colour</button>
+            <button type="button" class="control-button editor-tool" data-tool="fill">Fill region</button>
+            <button type="button" class="control-button editor-tool" data-tool="brush">Brush</button>
+            <button type="button" class="control-button editor-tool" data-tool="eraser">Eraser</button>
+            <button type="button" class="control-button editor-tool" data-tool="eyedropper">Eyedropper</button>
+          </div>
+          <div class="editor-options">
+            <label>Tolerance <input id="editor-tolerance" type="range" min="0" max="255" value="24"><output id="editor-tolerance-value">24</output></label>
+            <label>Brush size <input id="editor-brush-size" type="range" min="1" max="80" value="12"><output id="editor-brush-size-value">12 px</output></label>
+            <label class="editor-check"><input id="editor-paint-opaque" type="checkbox"> Paint transparent pixels opaque</label>
+          </div>
+          <p class="editor-hint" id="editor-hint" role="status">Tint recolors visible pixels and preserves their alpha.</p>
+          <p class="editor-error" id="editor-error" role="alert" hidden></p>
+          <label class="editor-field editor-filename">Edited asset name<input id="editor-filename" type="text" maxlength="175"></label>
+          <div class="editor-actions">
+            <button type="button" class="control-button" id="editor-undo" disabled>Undo</button>
+            <button type="button" class="control-button" id="editor-redo" disabled>Redo</button>
+            <button type="button" class="control-button" id="editor-reset">Reset original</button>
+            <button type="button" class="control-button" id="editor-cancel">Cancel</button>
+            <button type="button" class="control-button" id="editor-save-copy">Save copy</button>
+            <button type="button" class="control-button" id="editor-apply">Apply to overlay</button>
+          </div>
+        </section>
       </section>
     </main>
+    <script src="color-editor-core.js"></script>
   </body>
 </html>
