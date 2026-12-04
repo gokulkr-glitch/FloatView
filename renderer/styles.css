@@ -440,3 +440,17 @@ body { background: var(--canvas); color: var(--text); font-family: "Segoe UI", "
   .recent-section { display: none; }
   .image-preview { height: 100px; }
 }
+
+.shortcut-recovery-hint { margin-top: 8px; color: var(--muted); font-size: 10px; }
+
+html[data-platform="darwin"] .topbar {
+  padding-right: 12px;
+  padding-left: 88px;
+}
+
+html[data-platform="darwin"] .titlebar-separator,
+html[data-platform="darwin"] #minimize-window,
+html[data-platform="darwin"] #maximize-window,
+html[data-platform="darwin"] #close-window {
+  display: none;
+}

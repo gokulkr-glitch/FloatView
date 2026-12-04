@@ -298,6 +298,7 @@ test('preserves transparent PNGs and creates secure controllable overlays', asyn
   assert.ok(trayLabels.includes('Quit FloatView'));
   assert.ok(registeredShortcuts.includes('CommandOrControl+Shift+Space'));
   assert.ok(registeredShortcuts.includes('CommandOrControl+Shift+Alt+I'));
+  assert.ok(activeShortcuts.has('CommandOrControl+Alt+Shift+F10'), 'the independent click-through recovery shortcut remains registered');
   assert.ok(registeredShortcuts.includes('CommandOrControl+Shift+Right'));
   const shortcutData = await ipcHandlers.get('settings:get-shortcuts')({ sender: mainWindow.webContents });
   assert.equal(shortcutData.settings.quickSwitchEnabled, true);

@@ -11,12 +11,20 @@ protocol.registerSchemesAsPrivileged([
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 const builtInAssetExtensions = new Set([...imageExtensions, '.svg']);
 const requiredBuiltInCategories = ['Logos', 'Watermarks', 'Icons', 'Graphics'];
+const isMac = process.platform === 'darwin';
+const recoveryClickThroughAccelerator = 'CommandOrControl+Alt+Shift+F10';
 const shortcutChoices = {
-  toggleSelector: [
-    'CommandOrControl+Shift+Space',
-    'CommandOrControl+Alt+Space',
-    'CommandOrControl+Shift+F10'
-  ],
+  toggleSelector: isMac
+    ? [
+        'CommandOrControl+Shift+F10',
+        'CommandOrControl+Alt+Space',
+        'CommandOrControl+Shift+Space'
+      ]
+    : [
+        'CommandOrControl+Shift+Space',
+        'CommandOrControl+Alt+Space',
+        'CommandOrControl+Shift+F10'
+      ],
   nextImage: [
     'CommandOrControl+Shift+Right',
     'CommandOrControl+Alt+Right',
@@ -34,7 +42,7 @@ const shortcutChoices = {
   ]
 };
 const defaultShortcutSettings = {
-  toggleSelector: 'CommandOrControl+Shift+Space',
+  toggleSelector: isMac ? 'CommandOrControl+Shift+F10' : 'CommandOrControl+Shift+Space',
   nextImage: 'CommandOrControl+Shift+Right',
   previousImage: 'CommandOrControl+Shift+Left',
   toggleClickThrough: 'CommandOrControl+Shift+Alt+I',
@@ -80,12 +88,13 @@ let startupProgress = {
 };
 
 app.setName('FloatView');
-app.setAppUserModelId('com.floatview.desktop');
+if (process.platform === 'win32') app.setAppUserModelId('com.floatview.desktop');
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => showMainWindow());
+  if (isMac) app.on('activate', () => showMainWindow());
   app.whenReady().then(startApplication).catch((error) => {
     console.error('Unable to start FloatView:', error);
     showStartupError(error);
@@ -152,8 +161,8 @@ function getBuiltInAssetPath(relativePath) {
 
 function getApplicationIconPath() {
   return app.isPackaged
-    ? path.join(process.resourcesPath, 'icon.ico')
-    : path.join(__dirname, 'build', 'icon.ico');
+    ? path.join(process.resourcesPath, isMac ? 'icon.png' : 'icon.ico')
+    : path.join(__dirname, 'build', isMac ? 'icon.png' : 'icon.ico');
 }
 
 async function loadBuiltInManifest() {
@@ -850,12 +859,16 @@ function getManagedOverlay(overlayId) {
 }
 
 function guardWindowNavigation(window, entryFile) {
-  const expectedPath = path.resolve(entryFile).toLowerCase();
+  const normalizePath = (value) => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const expectedPath = normalizePath(entryFile);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
     let destinationPath;
     try {
-      destinationPath = path.resolve(fileURLToPath(new URL(url))).toLowerCase();
+      destinationPath = normalizePath(fileURLToPath(new URL(url)));
     } catch (error) {
       event.preventDefault();
       return;
@@ -1559,12 +1572,13 @@ function validateShortcutSettings(settings) {
 
 function formatAccelerator(accelerator) {
   return accelerator
-    .replace(/^CommandOrControl/, 'Ctrl')
+    .replace(/^CommandOrControl/, isMac ? 'Command' : 'Ctrl')
+    .replace(/\bAlt\b/g, isMac ? 'Option' : 'Alt')
     .replace(/\+/g, ' + ');
 }
 
 function shortcutEntries(settings) {
-  return [
+  const entries = [
     { key: 'toggleSelector', accelerator: settings.toggleSelector, callback: toggleMainWindow },
     ...(settings.quickSwitchEnabled ? [
       {
@@ -1580,6 +1594,14 @@ function shortcutEntries(settings) {
     ] : []),
     { key: 'toggleClickThrough', accelerator: settings.toggleClickThrough, callback: toggleActiveOverlayClickThrough }
   ];
+  if (!entries.some((entry) => entry.accelerator === recoveryClickThroughAccelerator)) {
+    entries.push({
+      key: 'recoveryClickThrough',
+      accelerator: recoveryClickThroughAccelerator,
+      callback: toggleActiveOverlayClickThrough
+    });
+  }
+  return entries;
 }
 
 function registerShortcutSet(settings) {
@@ -1767,6 +1789,7 @@ async function openFloatingWindow(id, restoreRecord, options = {}) {
       sandbox: true
     }
   });
+  if (isMac) window.setAlwaysOnTop(true, 'floating');
   const floatingPage = path.join(__dirname, 'renderer', 'floating.html');
   guardWindowNavigation(window, floatingPage);
   const overlay = {
@@ -1968,10 +1991,14 @@ function createMainWindow() {
     minWidth: 760,
     minHeight: 560,
     icon: getApplicationIconPath(),
-    frame: false,
+    frame: !isMac,
+    ...(isMac ? {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 16, y: 15 }
+    } : {}),
     show: false,
     backgroundColor: '#f1ead3',
-    autoHideMenuBar: true,
+    autoHideMenuBar: !isMac,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -2081,23 +2108,88 @@ function showMainWindow() {
   mainWindow.webContents.send('selector:shown');
 }
 
+function toggleAllOverlays() {
+  const activeOverlays = [...overlayWindows.values()].filter((overlay) => !overlay.window.isDestroyed());
+  setAllOverlayVisibility(!activeOverlays.every((overlay) => overlay.window.isVisible()));
+}
+
+function showPreferences() {
+  showMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const sendRequest = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('settings:open');
+  };
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', sendRequest);
+  else sendRequest();
+}
+
 function createTray() {
-  const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="3" y="3" width="26" height="26" rx="8" fill="#6d8cff"/><path d="M9 10h14v12H9z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="19.5" cy="14" r="1.5" fill="#fff"/><path d="m10 20 4-4 3 3 2-2 3 3" fill="none" stroke="#fff" stroke-width="1.5"/></svg>';
-  tray = new Tray(nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(iconSvg).toString('base64')}`));
+  const iconSvg = isMac
+    ? '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 32 32"><path d="M7 8h18v16H7zM10 21l5-5 4 4 3-3 3 4" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21" cy="12" r="1.5" fill="#000"/></svg>'
+    : '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="3" y="3" width="26" height="26" rx="8" fill="#6d8cff"/><path d="M9 10h14v12H9z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="19.5" cy="14" r="1.5" fill="#fff"/><path d="m10 20 4-4 3 3 2-2 3 3" fill="none" stroke="#fff" stroke-width="1.5"/></svg>';
+  const trayImage = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(iconSvg).toString('base64')}`);
+  if (isMac) trayImage.setTemplateImage(true);
+  tray = new Tray(trayImage);
   tray.setToolTip('FloatView');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Show selector', click: showMainWindow },
-    { type: 'separator' },
-    { label: 'Hide all overlays', click: () => setAllOverlayVisibility(false) },
-    { label: 'Show all overlays', click: () => setAllOverlayVisibility(true) },
-    {
-      label: 'Reset overlay layout',
-      click: () => resetOverlayLayout().catch((error) => console.error('Unable to reset the overlay layout from the tray:', error))
-    },
-    { type: 'separator' },
-    { label: 'Quit FloatView', click: () => app.quit() }
-  ]));
-  tray.on('double-click', showMainWindow);
+  if (isMac) {
+    const menuItems = [
+      { label: 'Show Asset Library', click: showMainWindow },
+      { label: 'Show/Hide Overlays', click: toggleAllOverlays },
+      { label: 'Preferences…', click: showPreferences },
+      { type: 'separator' },
+      { label: 'Quit FloatView', click: () => app.quit() }
+    ];
+    tray.setContextMenu(Menu.buildFromTemplate(menuItems));
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: 'FloatView',
+        submenu: [
+          { label: 'Show Asset Library', click: showMainWindow },
+          { label: 'Show/Hide Overlays', click: toggleAllOverlays },
+          { label: 'Preferences…', click: showPreferences },
+          { type: 'separator' },
+          { role: 'quit', label: 'Quit FloatView' }
+        ]
+      },
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'undo' },
+          { role: 'redo' },
+          { type: 'separator' },
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' }
+        ]
+      },
+      {
+        label: 'Window',
+        submenu: [
+          { role: 'minimize' },
+          { role: 'zoom' },
+          { type: 'separator' },
+          { role: 'front' }
+        ]
+      }
+    ]));
+    if (app.dock) app.dock.setIcon(getApplicationIconPath());
+  } else {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Show selector', click: showMainWindow },
+      { type: 'separator' },
+      { label: 'Hide all overlays', click: () => setAllOverlayVisibility(false) },
+      { label: 'Show all overlays', click: () => setAllOverlayVisibility(true) },
+      {
+        label: 'Reset overlay layout',
+        click: () => resetOverlayLayout().catch((error) => console.error('Unable to reset the overlay layout from the tray:', error))
+      },
+      { type: 'separator' },
+      { label: 'Quit FloatView', click: () => app.quit() }
+    ]));
+    tray.on('double-click', showMainWindow);
+  }
 }
 
 function setAllOverlayVisibility(visible) {

@@ -103,6 +103,7 @@ test('floating controls preserve proportions and keep overlay interactions indep
   assert.match(overlayStyles, /pointer-events: none !important;/);
   assert.match(overlayStyles, /\.image-stage::after/);
   assert.match(overlayMarkup, /id="color-editor"[^>]*hidden/);
+  assert.match(overlayMarkup, /id="color-editor-toggle"[^>]*hidden/);
   assert.match(overlayMarkup, /data-tool="replace"/);
   assert.match(overlayMarkup, /data-tool="fill"/);
   const elements = new Map();

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('floatView', {
+  platform: process.platform,
   getImages: () => ipcRenderer.invoke('library:list'),
   getBuiltInImages: () => ipcRenderer.invoke('library:list-builtins'),
   getCategories: () => ipcRenderer.invoke('library:list-categories'),
@@ -62,6 +63,10 @@ contextBridge.exposeInMainWorld('floatView', {
   onSelectorShown: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('A selector visibility callback is required.');
     ipcRenderer.on('selector:shown', () => callback());
+  },
+  onPreferencesRequested: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('A preferences callback is required.');
+    ipcRenderer.on('settings:open', () => callback());
   },
   resetOverlaySize: () => ipcRenderer.invoke('overlay:reset-size'),
   resetOverlay: () => ipcRenderer.invoke('overlay:reset'),

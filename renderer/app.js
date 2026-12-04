@@ -53,6 +53,12 @@ let selectedPreviewImage;
 let selectedAssetId;
 let editingImage;
 
+if (document.documentElement && window.floatView.platform) {
+  document.documentElement.dataset.platform = window.floatView.platform;
+}
+document.querySelector('#click-through-recovery-hint').textContent =
+  `Fallback click-through recovery: ${formatShortcut('CommandOrControl+Alt+Shift+F10')}. Check shortcut status if unavailable.`;
+
 importButton.addEventListener('click', importImages);
 document.querySelector('#open-assets-folder').addEventListener('click', async () => {
   try {
@@ -125,6 +131,9 @@ if (typeof window.floatView.onSelectorShown === 'function') {
       console.error('Unable to refresh the selector shortcut:', error);
     }
   });
+}
+if (typeof window.floatView.onPreferencesRequested === 'function') {
+  window.floatView.onPreferencesRequested(openShortcutSettings);
 }
 if (typeof window.floatView.onOverlaysChanged === 'function') {
   window.floatView.onOverlaysChanged((updatedOverlays) => {
@@ -693,11 +702,15 @@ function updateShortcutStatus(conflicts) {
   const entries = Object.entries(conflicts || {});
   document.querySelector('#shortcut-status').textContent = entries.length === 0
     ? 'Shortcuts are registered. If an application uses the same shortcut, choose another combination.'
-    : `Unavailable shortcuts: ${entries.map(([key, accelerator]) => `${key} (${formatShortcut(accelerator)})`).join(', ')}.`;
+    : `Unavailable shortcuts: ${entries.map(([key, accelerator]) => `${key === 'recoveryClickThrough' ? 'Click-through recovery' : key} (${formatShortcut(accelerator)})`).join(', ')}.`;
 }
 
 function formatShortcut(accelerator) {
-  return accelerator.replace(/^CommandOrControl/, 'Ctrl').replace(/\+/g, ' + ');
+  const isMac = window.floatView.platform === 'darwin';
+  return accelerator
+    .replace(/^CommandOrControl/, isMac ? 'Command' : 'Ctrl')
+    .replace(/\bAlt\b/g, isMac ? 'Option' : 'Alt')
+    .replace(/\+/g, ' + ');
 }
 
 function updateToggleShortcutLabel(accelerator) {

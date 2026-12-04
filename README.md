@@ -1,6 +1,6 @@
 # FloatView
 
-FloatView is a Windows desktop utility for placing transparent PNG, WEBP, and other supported images as independent always-on-top overlays. It provides an offline built-in asset library, a persistent personal image library, a quick selector, global shortcuts, a system tray, multiple-monitor recovery, and per-overlay editing controls.
+FloatView is a cross-platform desktop utility for Windows 10/11 (x64) and macOS (Apple Silicon and Intel). It places transparent PNG, WEBP, and other supported images as independent always-on-top overlays, with an offline built-in asset library, persistent personal image library, global shortcuts, multiple-monitor recovery, and per-overlay editing controls.
 
 FloatView is an Electron desktop application. It is not a browser-only website.
 
@@ -15,7 +15,7 @@ FloatView is an Electron desktop application. It is not a browser-only website.
 - [Floating overlays](#floating-overlays)
 - [Transparency and image rendering](#transparency-and-image-rendering)
 - [Multiple monitors and persistence](#multiple-monitors-and-persistence)
-- [System tray](#system-tray)
+- [Notification area and macOS menu bar](#notification-area-and-macos-menu-bar)
 - [Architecture](#architecture)
 - [Security](#security)
 - [Project files](#project-files)
@@ -23,6 +23,7 @@ FloatView is an Electron desktop application. It is not a browser-only website.
 - [Development setup](#development-setup)
 - [Running and testing](#running-and-testing)
 - [Windows installer](#windows-installer)
+- [macOS distribution and signing](#macos-distribution-and-signing)
 - [Release status](#release-status)
 - [Development history and problems solved](#development-history-and-problems-solved)
 - [Testing status](#testing-status)
@@ -86,7 +87,7 @@ FloatView was developed to allow users to:
 - Warm cream-and-forest creative workspace with a matching dark forest startup splash.
 - Configurable global shortcuts.
 - Quick switching between library assets.
-- System tray controls.
+- Windows notification-area and macOS menu-bar controls.
 - Persistent settings and overlay session.
 - Monitor disconnection and out-of-bounds recovery.
 - Windows Start Menu and desktop shortcuts.
@@ -96,9 +97,9 @@ FloatView was developed to allow users to:
 
 ### Main window
 
-The selector is a compact three-column creative workspace with a custom frameless title bar:
+The selector is a compact three-column creative workspace. Windows retains its custom frameless title bar; macOS uses native traffic-light controls with the content inset to avoid overlap:
 
-1. **Title bar** — FloatView brand mark and name, My Images folder shortcut, Settings, minimize, maximize/restore, and close-to-tray controls.
+1. **Title bar** — FloatView brand mark and name, My Images folder shortcut, Settings, and platform-appropriate window controls. Closing hides the library while FloatView stays available in the notification area or menu bar.
 2. **Navigation sidebar** — Built-in Assets and My Images source tabs, All Assets, categories, Favorites, and the current selector shortcut.
 3. **Asset workspace** — Search, date/name/recent sorting, multi-image import, a recently-used row, and a scrollable adaptive thumbnail grid. The personal-library category and edit tools remain available for My Images.
 4. **Preview panel** — A dedicated right-side panel appears after selecting an asset. It shows the image, category, dimensions, transparency status, target overlay, monitor selector, and Place on Screen/Cancel actions.
@@ -234,14 +235,14 @@ The editor is limited to 24 megapixels and saved PNGs to 32 MB. Undo snapshots a
 
 ### Global shortcuts
 
-On Windows, `CommandOrControl` means `Ctrl`.
+`CommandOrControl` means `Ctrl` on Windows and `Command` on macOS. FloatView uses `Command+Shift+F10` as the macOS selector default; Windows keeps `Ctrl+Shift+Space`. The macOS default avoids the common Spotlight shortcut.
 
 | Action | Default | Alternatives | Behavior |
 | --- | --- | --- | --- |
-| Show/hide selector | `Ctrl+Shift+Space` | `Ctrl+Alt+Space`, `Ctrl+Shift+F10` | Works when another application is active. |
+| Show/hide selector | Windows: `Ctrl+Shift+Space`; macOS: `Command+Shift+F10` | Windows: `Ctrl+Alt+Space`, `Ctrl+Shift+F10`; macOS: `Command+Option+Space`, `Command+Shift+Space` | Works when another application is active. |
 | Next image | `Ctrl+Shift+Right` | `Ctrl+Alt+Right`, `Ctrl+Shift+PageDown` | Switches the active overlay’s asset. |
 | Previous image | `Ctrl+Shift+Left` | `Ctrl+Alt+Left`, `Ctrl+Shift+PageUp` | Switches the active overlay’s asset. |
-| Toggle click-through | `Ctrl+Shift+Alt+I` | `Ctrl+Shift+F11`, `Ctrl+Alt+Shift+F10` | Reliable recovery control for an overlay accepting no direct mouse input. |
+| Toggle click-through | Windows: `Ctrl+Shift+Alt+I`; macOS: `Command+Shift+Option+I` | Also keeps `Ctrl/Command+Shift+Option+F10` registered as a recovery shortcut | Disables click-through even when an overlay does not accept direct mouse input. |
 
 Quick switching is disabled independently through Settings if required.
 
@@ -407,16 +408,17 @@ This prevents panel coordinates from becoming unrelated to the image frame. It i
 
 Reset Layout moves active overlays onto the primary display. Restore Previous Session replaces current overlays with the last non-empty saved session.
 
-## System tray
+## Notification area and macOS menu bar
 
-Closing or hiding the main window does not quit FloatView. The tray menu provides:
+Closing or hiding the main window does not quit FloatView. Windows keeps its existing notification-area menu:
 
 - Show selector.
-- Hide selector.
 - Show all overlays.
 - Hide all overlays.
 - Reset overlay layout.
 - Quit FloatView.
+
+On macOS, one template-style FloatView status icon provides **Show Asset Library**, **Show/Hide Overlays**, **Preferences**, and **Quit FloatView**. The application menu provides the same core actions, and activating the Dock icon shows the library. Hiding or closing the library leaves FloatView available in the menu bar; quitting is explicit. No additional notification-area icon is created.
 
 FloatView also keeps an application instance lock. A second application launch asks the existing instance to show the selector instead of starting a second instance.
 
@@ -477,6 +479,8 @@ sandbox: true
 
 The floating overlays use transparent, frameless, always-on-top BrowserWindows.
 
+On macOS, overlays explicitly use Electron's `floating` always-on-top level. Click-through continues to use Electron's ignore-mouse-events API with event forwarding; click-through recovery is available from a registered global shortcut and the overlay manager. The library uses the native macOS traffic-light window controls while retaining FloatView's existing cream-and-forest interface and custom title-bar actions.
+
 ### IPC validation
 
 IPC handlers validate:
@@ -524,7 +528,7 @@ The preload bridge is the only bridge between renderer code and main-process ope
 | `main.js` | Electron main process, windows, IPC, library, tray, shortcuts, persistence, displays |
 | `preload.js` | Secure contextBridge API |
 | `splash-preload.js` | Restricted startup progress/error/quit bridge |
-| `package.json` | npm scripts and electron-builder NSIS configuration |
+| `package.json` | npm scripts and platform-specific electron-builder configuration |
 | `renderer/index.html` | Main quick-selector UI |
 | `renderer/styles.css` | Warm cream and forest-green workspace styles |
 | `renderer/app.js` | Selector state and interactions |
@@ -540,7 +544,9 @@ The preload bridge is the only bridge between renderer code and main-process ope
 | `assets/built-in/watermarks/` | Bundled watermark assets |
 | `assets/built-in/icons/` | Bundled icon assets |
 | `assets/built-in/graphics/` | Bundled graphic assets |
-| `build/icon.ico` | Application and Windows installer icon |
+| `build/icon.ico` | Existing Windows application and installer icon |
+| `build/icon.png` | macOS application and Dock icon |
+| `build/entitlements.mac.plist` | Hardened-runtime entitlements for Electron on macOS |
 | `test/selector-workflow.js` | Preview and confirmation workflow tests |
 | `test/overlay-smoke.js` | Overlay, persistence, transparency, shortcut, and display integration tests |
 | `test/floating-controls.js` | Floating control visibility and interaction tests |
@@ -555,6 +561,8 @@ Typical Windows location:
 ```text
 %APPDATA%\FloatView\
 ```
+
+On macOS, Electron places `userData` under the current user's Application Support directory. FloatView resolves both locations at runtime through `app.getPath('userData')`; personal assets and settings are never written inside the installed application bundle.
 
 The exact location is determined by Electron’s `app.getPath('userData')`.
 
@@ -575,7 +583,7 @@ Personal data is not placed inside `C:\Program Files` or the installer directory
 
 Requirements:
 
-- Windows 10 or Windows 11.
+- Windows 10/11 x64 or macOS on Apple Silicon/Intel.
 - Node.js LTS.
 - npm.
 
@@ -603,6 +611,16 @@ Build installer:
 ```powershell
 npm run dist:win
 ```
+
+Build macOS DMG and ZIP distributions (run on a Mac):
+
+```sh
+npm run dist:mac:arm64
+npm run dist:mac:x64
+npm run dist:mac:universal
+```
+
+The universal target is available because this app currently has no native Node add-ons. Build each platform on its native OS; Windows does not produce macOS installers.
 
 ## Running and testing
 
@@ -655,9 +673,17 @@ electron-builder creates a per-user NSIS x64 installer.
 
 Updates and normal uninstall behavior are not configured to remove Electron userData. Personal images and settings remain unless the user manually removes them.
 
+## macOS distribution and signing
+
+The macOS builder configuration produces a `.app` bundle in both DMG and ZIP targets, with ARM64, x64, or universal architecture selected by the build command. It uses the FloatView PNG icon, bundle identifier `com.floatview.desktop`, hardened runtime, and the Electron runtime entitlements in `build/entitlements.mac.plist`.
+
+For signed and notarized release builds, provide the Developer ID Application certificate through the normal macOS signing keychain and configure Apple notarization credentials using either `APPLE_API_KEY`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`, or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. No credentials or certificate are included in this repository. Local builds without signing credentials are for development only; Gatekeeper may warn or block opening the unsigned app. Notarization has not been performed or claimed by this project.
+
+The implemented features do not require Screen Recording or Accessibility permissions. Import/replace operations use native file dialogs and request access only when the user chooses files. Global shortcuts are registered through Electron; if macOS or another application reserves a chosen key combination, select another in FloatView's Settings.
+
 ## Release status
 
-The Windows x64 installer was rebuilt successfully on 2026-11-28 using:
+The Windows x64 installer was rebuilt successfully on 2026-12-03 using:
 
 - Electron 45.5.0.
 - electron-builder 26.18.0.
@@ -678,13 +704,13 @@ C:\Users\ADMIN\Desktop\floatview\dist\FloatView-Setup-1.0.0-x64.exe
 Current output size:
 
 ```text
-121,515,137 bytes
+121,525,645 bytes
 ```
 
 SHA-256:
 
 ```text
-CC358542D9DD24CF32CA8869BFBC13903BF9FD91B716D10149826AC27726D0DE
+363EDB097226B536198505F069AF0C183EF99AEDF31B81BD89A42CC95E7A7D11
 ```
 
 The installer is unsigned because no code-signing certificate was configured. Windows may show an unverified-publisher or SmartScreen warning.
@@ -920,7 +946,7 @@ Final local automated run:
 
 ```text
 npm test
-3 passed, 0 failed
+6 passed, 0 failed
 ```
 
 The suite includes:
@@ -939,6 +965,7 @@ Passing coverage includes:
 - Stable UUID IDs.
 - Independent settings.
 - Hotkey registration.
+- Independent click-through recovery shortcut registration.
 - Shortcut conflict rollback.
 - Two-display mock.
 - External navigation blocking.
@@ -965,15 +992,15 @@ JavaScript syntax checks were run for:
 - `test/floating-controls.js`.
 - `test/selector-workflow.js`.
 
-Colour-editor pixel algorithms, alpha preservation, HEX/RGB and palette interaction, preview/undo/redo, save-copy/apply workflows, IPC validation, source asset preservation, and canvas-accessible image responses are covered by automated unit/smoke tests. The editor has not yet been visually exercised in a live Electron window; real Windows rendering, performance on large images, and brush/eyedropper usability remain manual validation items below.
+Colour-editor pixel algorithms, alpha preservation, HEX/RGB and palette interaction, preview/undo/redo, save-copy/apply workflows, IPC validation, source asset preservation, and canvas-accessible image responses are covered by automated unit/smoke tests. The editor has not yet been visually exercised in a live Electron window; real Windows/macOS rendering, performance on large images, and brush/eyedropper usability remain manual validation items below.
 
 ### Installer build passed
 
 The Windows x64 NSIS installer built successfully. The package output and executable hash were verified.
 
-### Not yet live-tested
+### Platform validation still required
 
-The following remain manual Windows validation tasks unless specifically tested on a Windows desktop:
+The current automated tests run in the available Windows development environment. The following Windows behavior still needs physical desktop validation:
 
 - Installing/uninstalling the installer.
 - Windows SmartScreen behavior.
@@ -989,17 +1016,27 @@ The following remain manual Windows validation tasks unless specifically tested 
 
 The previous packaged-app smoke attempt did not produce a visible FloatView window in the desktop inventory. It was not treated as live desktop verification.
 
+No macOS build or runtime behavior has been tested on an actual Mac. Validate the following on both Apple Silicon and Intel Macs where available:
+
+- Launch, library loading, image import, and persistent userData paths.
+- Transparent overlays, image-only idle state, click-to-show controls, outside-click hiding, and Hide Controls.
+- Always-on-top behavior, drag, resize, rotation, opacity, click-through and recovery shortcut.
+- Multiple overlays and displays, saved positions, and display reconnection.
+- Menu-bar icon/menu, application menu, Dock icon/activation, and close-to-menu-bar behavior.
+- Unsigned local app launch/Gatekeeper behavior, signed/notarized release, and DMG/ZIP installation.
+- Native file-dialog access and any permission prompts.
+
 ## Known limitations
 
-1. The installer is unsigned.
-2. Windows may show publisher/SmartScreen warnings.
-3. Physical tray, shortcut, multi-monitor, transparency, and click-through behavior needs live Windows testing.
-4. Installing the app has not replaced an application installed through a separate test environment.
+1. Windows installer signing and macOS Developer ID signing/notarization require credentials not provided in this repository.
+2. Unsigned macOS builds may trigger Gatekeeper warnings.
+3. Physical tray/menu-bar, shortcut, multi-monitor, transparency, and click-through behavior still needs live testing on each platform.
+4. macOS packaging, permissions, and behavior have not been tested on a Mac.
 5. Add/development asset support requires updating the source manifest and assets folder and rebuilding.
 6. Some image format behavior depends on Electron/Chromium decoding support.
 7. GIF animation behavior is not specially managed by the overlay control implementation.
-8. Global shortcut conflict resolution depends on Windows and other application registrations.
-9. Click-through can hide direct controls; the global recovery shortcut or Manage overlays row is required to regain control.
+8. Global shortcut conflict resolution depends on the operating system and other application registrations.
+9. Click-through can hide direct controls; the registered recovery shortcut or Manage overlays row is required to regain control.
 10. Real monitor geometry and DPI behavior can differ from mocked tests.
 11. The app uses a compact desktop UI and may require further responsive adjustments on very small windows.
 
@@ -1153,6 +1190,17 @@ The previous packaged-app smoke attempt did not produce a visible FloatView wind
 10. Verify monitor movement and restoration.
 11. Update the installation and confirm personal assets remain.
 12. Uninstall and confirm personal userData remains.
+
+### macOS validation
+
+1. On a Mac, run `npm start` and confirm the startup screen and asset library load.
+2. Import an image using the native file dialog; restart and confirm the library and settings persist under userData.
+3. Create overlays and verify transparency, always-on-top, drag/resize, opacity, rotation, palette/editor, multiple overlays, and monitor placement.
+4. Click an overlay to show controls; click outside and use **Hide Controls** to confirm controls and selection frame disappear completely.
+5. Enable click-through and confirm the fixed `Command+Shift+Option+F10` recovery shortcut disables it.
+6. Use the menu-bar icon, application menu, and Dock icon; close the library and confirm the app remains available in the menu bar.
+7. Build ARM64, x64, and universal outputs; install from a DMG and test the ZIP-distributed app.
+8. Test unsigned Gatekeeper warnings and, separately, Developer ID signing/notarization with valid release credentials.
 
 ## Troubleshooting
 

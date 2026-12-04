@@ -1,13 +1,16 @@
 {
   "name": "floatview",
   "version": "1.0.0",
-  "description": "A Windows desktop utility for managing transparent floating image overlays.",
+  "description": "A cross-platform desktop utility for managing transparent floating image overlays.",
   "author": "FloatView",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist:win": "electron-builder --win nsis --x64"
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:mac:x64": "electron-builder --mac dmg zip --x64",
+    "dist:mac:arm64": "electron-builder --mac dmg zip --arm64",
+    "dist:mac:universal": "electron-builder --mac dmg zip --universal"
   },
   "devDependencies": {
     "electron": "^45.0.0",
@@ -39,6 +42,10 @@
       {
         "from": "build/icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
       }
     ],
     "win": {
@@ -59,6 +66,16 @@
       "createStartMenuShortcut": true,
       "shortcutName": "FloatView",
       "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.png",
+      "target": ["dmg", "zip"],
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": true
     }
   }
 }
